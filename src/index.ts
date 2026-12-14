@@ -4,10 +4,12 @@ import { apply as actionFusionApply, type Config as ActionFusionConfig } from ".
 import { apply as observationPackApply, type Config as ObservationPackConfig } from "./observation-pack/index.js";
 import { apply as reducerApply, type Config as ReducerConfig } from "./evidence-preserving-reducer/index.js";
 import { apply as onlineCompactApply, type Config as OnlineCompactConfig } from "./online-context-compact/index.js";
+import { apply as v2HandoffApply, type Config as V2HandoffConfig } from "./v2-handoff/index.js";
+import { apply as bashYieldApply, type Config as BashYieldConfig } from "./v2-bash-yield/index.js";
 import { defaultAgentDir, loadSolPiConfig, type SolPiConfig } from "./config.js";
 
 export const name = "sol-pi";
-export const inject = ["agents", "tools", "fs", "sessions", "systemPrompt", "workingDirectory"];
+export const inject = ["agents", "tools", "fs", "llm", "sessions", "systemPrompt", "shell", "workingDirectory"];
 
 export interface Config {
   actionFusion?: boolean;
@@ -16,6 +18,8 @@ export interface Config {
   evidencePreservingReducerModel?: string;
   evidencePreservingReducerProvider?: string;
   onlineContextCompact?: boolean;
+  v2Handoff?: boolean;
+  v2BashYield?: boolean;
   cacheWriteReadRatio?: number;
   projectConfig?: boolean;
 }
@@ -27,6 +31,8 @@ export const Config: z<Config> = z.object({
   evidencePreservingReducerModel: z.string(),
   evidencePreservingReducerProvider: z.string(),
   onlineContextCompact: z.boolean(),
+  v2Handoff: z.boolean(),
+  v2BashYield: z.boolean(),
   cacheWriteReadRatio: z.number(),
   projectConfig: z.boolean().default(false),
 });
@@ -56,6 +62,14 @@ export function apply(ctx: Context, config: Config = {}): void {
     projectConfig,
     cacheWriteReadRatio,
   } satisfies OnlineCompactConfig);
+  v2HandoffApply(ctx, {
+    enabled: config.v2Handoff ?? fileConfig.v2Handoff,
+    projectConfig,
+  } satisfies V2HandoffConfig);
+  bashYieldApply(ctx, {
+    enabled: config.v2BashYield,
+    projectConfig,
+  } satisfies BashYieldConfig);
 }
 
 export function registerConfiguredFeatures(ctx: Context, config: SolPiConfig): void {
@@ -66,6 +80,8 @@ export function registerConfiguredFeatures(ctx: Context, config: SolPiConfig): v
     evidencePreservingReducerModel: config.evidencePreservingReducerModel,
     evidencePreservingReducerProvider: config.evidencePreservingReducerProvider,
     onlineContextCompact: config.onlineContextCompact,
+    v2Handoff: config.v2Handoff,
+    v2BashYield: config.v2BashYield,
     cacheWriteReadRatio: config.cacheWriteReadRatio,
   });
 }
@@ -83,3 +99,5 @@ export type { Config as ActionFusionConfig } from "./action-fusion/index.js";
 export type { Config as ObservationPackConfig } from "./observation-pack/index.js";
 export type { Config as ReducerConfig } from "./evidence-preserving-reducer/index.js";
 export type { Config as OnlineCompactConfig } from "./online-context-compact/index.js";
+export type { Config as V2HandoffConfig } from "./v2-handoff/index.js";
+export type { Config as BashYieldConfig } from "./v2-bash-yield/index.js";

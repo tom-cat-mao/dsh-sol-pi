@@ -7,3 +7,7 @@
       name: 'dsh-sol-pi/evidence-preserving-reducer'
     - id: sol-pi-online-context-compact
       name: 'dsh-sol-pi/online-context-compact'
+    - id: sol-pi-v2-handoff
+      name: 'dsh-sol-pi/v2-handoff'
+    - id: sol-pi-v2-bash-yield
+      name: 'dsh-sol-pi/v2-bash-yield'

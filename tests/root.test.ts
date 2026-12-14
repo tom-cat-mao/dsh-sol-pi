@@ -51,6 +51,29 @@ describe("dsh-sol-pi root plugin", () => {
     expect(ctx.sessions.projections).toHaveLength(1);
   });
 
+  it("composes all six mechanisms, including opt-in v2 hand-off and bash-yield", async () => {
+    const cwd = await tempDir("sol-pi-root-cwd-");
+    dirs.push(cwd);
+    const ctx = context(cwd);
+    apply(ctx as any, {
+      actionFusion: true,
+      observationPack: true,
+      evidencePreservingReducer: true,
+      onlineContextCompact: true,
+      v2Handoff: true,
+      v2BashYield: true,
+    });
+    expect(ctx.tools.registered.map((tool) => tool.name)).toEqual([
+      "write",
+      "edit",
+      "obs_recall",
+      "update_plan",
+      "bash",
+    ]);
+    expect(ctx.listeners.get("session/event")).toHaveLength(1);
+    expect(ctx.listeners.get("tools/post-execute")?.length ?? 0).toBeGreaterThanOrEqual(3);
+  });
+
   it("registers nothing when all flags default off", async () => {
     const cwd = await tempDir("sol-pi-root-cwd-");
     dirs.push(cwd);

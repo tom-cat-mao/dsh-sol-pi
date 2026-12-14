@@ -12,6 +12,8 @@
     "./observation-pack": { "types": "./lib/types/observation-pack/index.d.ts", "default": "./lib/observation-pack/index.js" },
     "./evidence-preserving-reducer": { "types": "./lib/types/evidence-preserving-reducer/index.d.ts", "default": "./lib/evidence-preserving-reducer/index.js" },
     "./online-context-compact": { "types": "./lib/types/online-context-compact/index.d.ts", "default": "./lib/online-context-compact/index.js" },
+    "./v2-handoff": { "types": "./lib/types/v2-handoff/index.d.ts", "default": "./lib/v2-handoff/index.js" },
+    "./v2-bash-yield": { "types": "./lib/types/v2-bash-yield/index.d.ts", "default": "./lib/v2-bash-yield/index.js" },
     "./config": { "types": "./lib/types/config.d.ts", "default": "./lib/config.js" },
     "./package.json": "./package.json"
   },
