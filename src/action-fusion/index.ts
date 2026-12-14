@@ -393,30 +393,42 @@ export function apply(ctx: Context, config: Config = {}): void {
   return { writeTool, editTool };
   };
 
-  const seen = new WeakSet<object>();
-  const disposers: (() => unknown)[] = [];
+  const fibers = new Map<object, { dispose(): Promise<void> }>();
   const attach = (agent: { ctx: Context }): void => {
-    if (seen.has(agent)) return;
-    seen.add(agent);
-    try {
-      const { writeTool, editTool } = createTools(agent.ctx);
-      disposers.push(agent.ctx.tools.register(writeTool));
-      disposers.push(agent.ctx.tools.register(editTool));
-    } catch (error) {
-      seen.delete(agent);
-      throw error;
-    }
+    if (fibers.has(agent) || !agent.ctx) return;
+    const fiber = agent.ctx.inject(["tools"], (scope) => {
+      const { writeTool, editTool } = createTools(ctx);
+      scope.tools.register(writeTool);
+      scope.tools.register(editTool);
+    });
+    fibers.set(agent, fiber as unknown as { dispose(): Promise<void> });
+  };
+  const detach = (agent: object): void => {
+    const fiber = fibers.get(agent);
+    if (fiber === undefined) return;
+    fibers.delete(agent);
+    void fiber.dispose().catch(() => {});
   };
 
-  ctx.on("agent/created", ({ agent }) => {
+  ctx.on("agent/created", async ({ agent }) => {
     attach(agent);
     return undefined;
   });
+  ctx.on("agent/disposed", ({ agent }) => {
+    detach(agent);
+  });
   const agents = getService<{ list?(): readonly { ctx: Context }[] }>(ctx, "agents");
-  for (const agent of agents?.list?.() ?? []) attach(agent);
-  if (agents === undefined) attach({ ctx });
-  ctx.effect(() => () => {
-    for (const dispose of disposers.splice(0)) dispose();
+  if (agents === undefined) {
+    const { writeTool, editTool } = createTools(ctx);
+    ctx.tools.register(writeTool);
+    ctx.tools.register(editTool);
+  } else {
+    for (const agent of agents.list?.() ?? []) attach(agent);
+  }
+  ctx.effect(() => async () => {
+    const pending = [...fibers.values()];
+    fibers.clear();
+    await Promise.allSettled(pending.map((fiber) => fiber.dispose()));
   });
 
   ctx.on("tools/post-execute", async (exec, result, next) => {
@@ -438,4 +450,3 @@ export {
   type ThenRunInput,
   type ThenRunStatus,
 } from "./then-run.js";
-export default apply;

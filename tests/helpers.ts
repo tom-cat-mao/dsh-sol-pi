@@ -67,6 +67,11 @@ export class FakeContext {
     };
   }
 
+  inject(_deps: readonly string[], callback: (scope: this) => void): { dispose(): Promise<void> } {
+    callback(this);
+    return { dispose: async () => {} };
+  }
+
   async waterfall(name: string, ...input: unknown[]): Promise<any> {
     const args = [...input];
     const next = args.pop() as (() => Promise<any>) | undefined;

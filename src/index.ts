@@ -1,9 +1,9 @@
 import type { Context } from "@deepseek-ai/cordis";
 import z from "@deepseek-ai/schemastery";
-import actionFusionApply, { type Config as ActionFusionConfig } from "./action-fusion/index.js";
-import observationPackApply, { type Config as ObservationPackConfig } from "./observation-pack/index.js";
-import reducerApply, { type Config as ReducerConfig } from "./evidence-preserving-reducer/index.js";
-import onlineCompactApply, { type Config as OnlineCompactConfig } from "./online-context-compact/index.js";
+import { apply as actionFusionApply, type Config as ActionFusionConfig } from "./action-fusion/index.js";
+import { apply as observationPackApply, type Config as ObservationPackConfig } from "./observation-pack/index.js";
+import { apply as reducerApply, type Config as ReducerConfig } from "./evidence-preserving-reducer/index.js";
+import { apply as onlineCompactApply, type Config as OnlineCompactConfig } from "./online-context-compact/index.js";
 import { defaultAgentDir, loadSolPiConfig, type SolPiConfig } from "./config.js";
 
 export const name = "sol-pi";
@@ -83,4 +83,3 @@ export type { Config as ActionFusionConfig } from "./action-fusion/index.js";
 export type { Config as ObservationPackConfig } from "./observation-pack/index.js";
 export type { Config as ReducerConfig } from "./evidence-preserving-reducer/index.js";
 export type { Config as OnlineCompactConfig } from "./online-context-compact/index.js";
-export default apply;

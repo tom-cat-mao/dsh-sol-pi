@@ -484,4 +484,3 @@ export {
   projectedEntryTokens,
   type ProjectedEntry,
 } from "./projection.js";
-export default apply;

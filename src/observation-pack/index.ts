@@ -280,4 +280,3 @@ export function apply(ctx: Context, config: Config = {}): void {
 
 export { createObservation, FULL_SENDS, type Observation, PLACEHOLDER_EXCERPT_BYTES, placeholderFor, THRESHOLD_BYTES } from "./observation.js";
 export { observationPackProjection, type ObservationPackTarget } from "./projection.js";
-export default apply;

@@ -237,4 +237,3 @@ export {
   type ReducerConfigOptions,
 } from "./config.js";
 export { validateReceipt } from "./receipt.js";
-export default apply;
