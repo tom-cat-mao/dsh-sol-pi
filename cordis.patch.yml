@@ -1,13 +1,21 @@
 - insert:
+    - id: sol-pi-bundle
+      name: 'dsh-sol-pi'
     - id: sol-pi-action-fusion
       name: 'dsh-sol-pi/action-fusion'
+      disabled: false
     - id: sol-pi-observation-pack
       name: 'dsh-sol-pi/observation-pack'
+      disabled: false
     - id: sol-pi-evidence-preserving-reducer
       name: 'dsh-sol-pi/evidence-preserving-reducer'
+      disabled: true
     - id: sol-pi-online-context-compact
       name: 'dsh-sol-pi/online-context-compact'
+      disabled: true
     - id: sol-pi-v2-handoff
       name: 'dsh-sol-pi/v2-handoff'
+      disabled: true
     - id: sol-pi-v2-bash-yield
       name: 'dsh-sol-pi/v2-bash-yield'
+      disabled: true

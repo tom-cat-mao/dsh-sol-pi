@@ -5,7 +5,7 @@
  */
 
 import type {} from "@deepseek-ai/dsh-working-directory";
-import type { Context } from "@deepseek-ai/cordis";
+import type { Context, Volatile } from "@deepseek-ai/cordis";
 import { KNOWN_SESSION_EVENT_TYPES } from "@deepseek-ai/dsh-session";
 import { HarnessError, type ContentBlock } from "@deepseek-ai/dsh-llm";
 import type { ShellExecRequest, ShellExecution, ShellRunResult } from "@deepseek-ai/dsh-shell";
@@ -20,6 +20,7 @@ import {
 import z from "@deepseek-ai/schemastery";
 import { isAbsolute, sep } from "node:path";
 import { defaultAgentDir, loadSolPiConfig } from "../config.js";
+import { configValue, type ConfigSlot } from "../volatile.js";
 import {
   CACHE_TTL_MS,
   CLAUDE_CODE_BASH_TIMEOUT_MS,
@@ -48,19 +49,27 @@ export const BASH_YIELD_SERVICE = "solPiV2BashYield";
 export const V2_BASH_YIELD_ENV = "SOLPI_V2_BASH_YIELD";
 
 export interface Config {
-  enabled?: boolean;
-  projectConfig?: boolean;
-  yieldMs?: number;
-  gpu?: boolean;
-  maxJobs?: number;
+  yieldMs: number;
+  gpu: boolean;
+  maxJobs: number;
 }
 
-export const Config: z<Config> = z.object({
-  enabled: z.boolean(),
-  projectConfig: z.boolean().default(false),
-  yieldMs: z.number().min(1),
-  gpu: z.boolean().default(false),
-  maxJobs: z.number().step(1).min(1).default(DEFAULT_MAX_JOBS),
+export interface PluginConfig {
+  yieldMs: Volatile<Config["yieldMs"]>;
+  gpu: Volatile<Config["gpu"]>;
+  maxJobs: Volatile<Config["maxJobs"]>;
+}
+
+export const Config: z<Partial<Config>, PluginConfig> = z.object({
+  yieldMs: z.number().step(1).min(0).max(3_600_000).default(0)
+    .description("Foreground wait override in milliseconds; 0 uses the model default (Claude 2m/10m with GPU, others 5m).")
+    .volatile(),
+  gpu: z.boolean().default(false)
+    .description("Use the 10-minute Claude GPU foreground wait instead of 2 minutes.")
+    .volatile(),
+  maxJobs: z.number().step(1).min(1).max(1000).default(DEFAULT_MAX_JOBS)
+    .description("Maximum simultaneously active background bash jobs before waiting for the command.")
+    .volatile(),
 });
 
 export interface BashYieldService {
@@ -68,6 +77,7 @@ export interface BashYieldService {
   jobsFor(agent: unknown): BackgroundJobsController | undefined;
 }
 
+/** @deprecated Row `disabled` controls activation; kept for legacy SoL-Pi JSON diagnostics. */
 export function bashYieldEnabled(
   configured: boolean | undefined,
   projectConfig: boolean,
@@ -274,7 +284,11 @@ function bashDescription(gpu: boolean): string {
 function createAgentJobSessionAdapter(
   ctx: Context,
   agent: AgentLike | undefined,
-  config: Config,
+  settings: {
+    yieldMs: () => number | undefined;
+    gpu: () => boolean;
+    maxJobs: () => number;
+  },
 ): {
   controller: BackgroundJobsController;
   jobContext: () => JobContext;
@@ -331,10 +345,11 @@ function createAgentJobSessionAdapter(
     log,
     waitFor: (model, jobCtx) => {
       const override = (jobCtx as { readonly __waitOverrideMs?: number } | undefined)?.__waitOverrideMs;
-      return override ?? config.yieldMs ?? yieldMsFor(model, config.gpu ?? false);
+      const configured = settings.yieldMs();
+      return override ?? configured ?? yieldMsFor(model, settings.gpu());
     },
     yieldText,
-    maxJobs: config.maxJobs ?? DEFAULT_MAX_JOBS,
+    maxJobs: () => settings.maxJobs(),
     warn: (_jobCtx, code, message) => {
       const logger = (ctx as unknown as { logger?: { warn(msg: string): void } }).logger;
       logger?.warn(`[${code}] ${message}`);
@@ -347,14 +362,18 @@ function createAgentJobSessionAdapter(
 /**
  * Register the SoL-Pi v2 bash yield/background wrapper as a Cordis plugin.
  */
-export function apply(ctx: Context, config: Config = {}): void {
-  if (!bashYieldEnabled(config.enabled, config.projectConfig === true)) return;
-
+export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {}): void {
   if (!KNOWN_SESSION_EVENT_TYPES.has(DSH_EVENT_TYPE)) {
     (KNOWN_SESSION_EVENT_TYPES as unknown as Set<string>).add(DSH_EVENT_TYPE);
   }
 
-  const gpu = config.gpu ?? false;
+  const yieldMs = (): number | undefined => {
+    const value = configValue(config.yieldMs as ConfigSlot<number>, 0);
+    return value > 0 ? value : undefined;
+  };
+  const gpu = (): boolean => configValue(config.gpu as ConfigSlot<boolean>, false);
+  const maxJobs = (): number => configValue(config.maxJobs as ConfigSlot<number>, DEFAULT_MAX_JOBS);
+  const settings = { yieldMs, gpu, maxJobs };
   const defaultMode = (ctx.shell as unknown as { sandboxMode?: string }).sandboxMode;
   const escalationModes = defaultMode === undefined ? [] : ESCALATION_TARGETS;
   const sandboxPolicy = defaultMode === undefined ? undefined : getService<SandboxPolicyService>(ctx, "sandboxPolicy");
@@ -400,7 +419,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     const hasEscalation = escalationModes.length > 0;
     return defineTool({
       name: "bash",
-      description: bashDescription(gpu),
+      description: bashDescription(gpu()),
       parameters: {
         description: {
           type: "string",
@@ -577,7 +596,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             ? 0
             : args.timeoutMs !== undefined
               ? args.timeoutMs
-              : config.yieldMs ?? yieldMsFor(exec.agent?.model as ModelLike | undefined, gpu);
+              : yieldMs() ?? yieldMsFor(exec.agent?.model as ModelLike | undefined, gpu());
 
         let proc: ShellExecution | undefined;
         const jobAbort = new AbortController();
@@ -733,7 +752,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   const attach = (agent: AgentLike): void => {
     if (fibers.has(agent) || !agent.ctx) return;
-    const { controller, jobContext } = createAgentJobSessionAdapter(ctx, agent, config);
+    const { controller, jobContext } = createAgentJobSessionAdapter(ctx, agent, settings);
     controllers.set(agent, controller);
 
     const fiber = agent.ctx.inject(["tools"], (scope) => {
@@ -767,7 +786,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   const agents = getService<AgentsService>(ctx, "agents");
   if (agents === undefined) {
-    const { controller, jobContext } = createAgentJobSessionAdapter(ctx, undefined, config);
+    const { controller, jobContext } = createAgentJobSessionAdapter(ctx, undefined, settings);
     controllers.set(rootKey, controller);
     ctx.tools.register(createBashTool(ctx, controller, jobContext));
     registerNoticeHook(ctx, controller, jobContext);

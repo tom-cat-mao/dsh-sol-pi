@@ -64,11 +64,12 @@ describe("v2 hand-off and bash-yield integration", () => {
     }
   });
 
-  it("ships the sol-pi-v2-bash-yield bundle row and package export", () => {
+  it("ships the sol-pi-v2-bash-yield bundle row disabled by default and package export", () => {
     const patch = readFileSync(new URL("../cordis.patch.yml", import.meta.url), "utf8");
     expect(patch).toContain("id: sol-pi-v2-bash-yield");
     expect(patch).toContain("name: 'dsh-sol-pi/v2-bash-yield'");
     const row = patch.slice(patch.indexOf("id: sol-pi-v2-bash-yield"));
+    expect(row).toMatch(/disabled:\s*true/);
     expect(row).not.toMatch(/enabled\s*:/);
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
       exports: Record<string, unknown>;
@@ -90,8 +91,8 @@ describe("v2 hand-off and bash-yield integration", () => {
     agent.ctx = Object.create(ctx);
     ctx.provide("agents", { list: () => [agent] });
 
-    applyBashYield(ctx as any, { enabled: true, yieldMs: 10 });
-    applyV2Handoff(ctx as any, { enabled: true });
+    applyBashYield(ctx as any, { yieldMs: 10 });
+    applyV2Handoff(ctx as any, {});
 
     const service = ctx.get(BASH_YIELD_SERVICE) as BashYieldService | undefined;
     expect(service?.enabled).toBe(true);

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { configFlag, DEFAULT_CONFIG, loadSolPiConfig } from "../src/config.js";
-import { apply as applyRoot } from "../src/index.js";
+import { registerConfiguredFeatures } from "../src/index.js";
 import { apply as applyV2, v2HandoffEnabled } from "../src/v2-handoff/index.js";
 import { FakeContext, FakeFs, FakeShell, FakeWorkingDirectory, withDshHome } from "./helpers.js";
 
@@ -62,13 +62,7 @@ describe("SoL-Pi v2 config opt-in and v1 compatibility", () => {
     ctx.provide("shell", new FakeShell());
     ctx.provide("workingDirectory", new FakeWorkingDirectory(cwd));
     ctx.provide("tools", ctx.tools);
-    applyRoot(ctx as any, {
-      actionFusion: loaded.actionFusion,
-      observationPack: loaded.observationPack,
-      evidencePreservingReducer: loaded.evidencePreservingReducer,
-      onlineContextCompact: loaded.onlineContextCompact,
-      v2Handoff: loaded.v2Handoff,
-    });
+    registerConfiguredFeatures(ctx as any, loaded);
     expect(ctx.tools.registered.map((tool) => tool.name)).toEqual(["write", "edit", "obs_recall"]);
     expect(ctx.listeners.get("agent/pre-step")).toHaveLength(1);
     expect(ctx.listeners.get("agent/turn-stopping")).toBeUndefined();
@@ -107,34 +101,31 @@ describe("SoL-Pi v2 config opt-in and v1 compatibility", () => {
     );
   });
 
-  it("registers v2 listeners and system prompt section only when enabled", () => {
-    const disabled = new FakeContext();
-    applyV2(disabled as any, {});
-    expect(disabled.listeners.size).toBe(0);
-
-    const enabled = new FakeContext();
+  it("registers v2 listeners and system prompt section whenever the row is mounted", () => {
+    const mounted = new FakeContext();
     const sections: any[] = [];
-    enabled.provide("systemPrompt", {
+    mounted.provide("systemPrompt", {
       section(def: any) {
         sections.push(def);
         return () => {};
       },
     });
-    applyV2(enabled as any, { enabled: true });
-    expect(enabled.listeners.get("agent/pre-step")).toHaveLength(1);
-    expect(enabled.listeners.get("agent/turn-stopping")).toHaveLength(1);
-    expect(enabled.listeners.get("session/event")).toHaveLength(1);
-    expect(enabled.listeners.get("agent/status")).toHaveLength(1);
-    expect(enabled.listeners.get("agent/created")).toHaveLength(1);
+    applyV2(mounted as any, {});
+    expect(mounted.listeners.get("agent/pre-step")).toHaveLength(1);
+    expect(mounted.listeners.get("agent/turn-stopping")).toHaveLength(1);
+    expect(mounted.listeners.get("session/event")).toHaveLength(1);
+    expect(mounted.listeners.get("agent/status")).toHaveLength(1);
+    expect(mounted.listeners.get("agent/created")).toHaveLength(1);
     expect(sections).toHaveLength(1);
     expect(sections[0].name).toBe("sol-pi:v2-handoff");
   });
 
-  it("ships the sol-pi-v2-handoff bundle row with no explicit enabled value", () => {
+  it("ships the sol-pi-v2-handoff bundle row disabled by default", () => {
     const patch = readFileSync(new URL("../cordis.patch.yml", import.meta.url), "utf8");
     expect(patch).toContain("id: sol-pi-v2-handoff");
     expect(patch).toContain("name: 'dsh-sol-pi/v2-handoff'");
     const row = patch.slice(patch.indexOf("id: sol-pi-v2-handoff"));
+    expect(row).toMatch(/disabled:\s*true/);
     expect(row).not.toMatch(/enabled\s*:/);
   });
 });

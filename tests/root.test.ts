@@ -35,11 +35,12 @@ function context(cwd: string): FakeContext {
 }
 
 describe("dsh-sol-pi root plugin", () => {
-  it("composes all four mechanisms from one config and from sol-pi config flags", async () => {
+  it("composes all four v1 mechanisms from a parsed SoL-Pi config", async () => {
     const cwd = await tempDir("sol-pi-root-cwd-");
     dirs.push(cwd);
     const ctx = context(cwd);
-    apply(ctx as any, {
+    registerConfiguredFeatures(ctx as any, {
+      ...DEFAULT_CONFIG,
       actionFusion: true,
       observationPack: true,
       evidencePreservingReducer: true,
@@ -55,7 +56,8 @@ describe("dsh-sol-pi root plugin", () => {
     const cwd = await tempDir("sol-pi-root-cwd-");
     dirs.push(cwd);
     const ctx = context(cwd);
-    apply(ctx as any, {
+    registerConfiguredFeatures(ctx as any, {
+      ...DEFAULT_CONFIG,
       actionFusion: true,
       observationPack: true,
       evidencePreservingReducer: true,
@@ -78,10 +80,22 @@ describe("dsh-sol-pi root plugin", () => {
     const cwd = await tempDir("sol-pi-root-cwd-");
     dirs.push(cwd);
     const ctx = context(cwd);
-    apply(ctx as any, {});
+    registerConfiguredFeatures(ctx as any, DEFAULT_CONFIG);
     expect(ctx.tools.registered).toEqual([]);
     expect(ctx.listeners.get("agent/pre-step")).toBeUndefined();
     expect(ctx.listeners.get("tools/post-execute")).toBeUndefined();
+    expect(ctx.sessions.projections).toEqual([]);
+  });
+
+  it("keeps the bare bundle host row inert while mechanisms are owned by subpath rows", async () => {
+    const cwd = await tempDir("sol-pi-root-cwd-");
+    dirs.push(cwd);
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(process.env.DSH_HOME!, "sol-pi.json"), JSON.stringify({ version: 1, observationPack: true }));
+    const ctx = context(cwd);
+    apply(ctx as any, {});
+    expect(ctx.tools.registered).toEqual([]);
+    expect(ctx.listeners.size).toBe(0);
     expect(ctx.sessions.projections).toEqual([]);
   });
 
@@ -90,16 +104,6 @@ describe("dsh-sol-pi root plugin", () => {
     dirs.push(cwd);
     const ctx = context(cwd);
     registerConfiguredFeatures(ctx as any, { ...DEFAULT_CONFIG, observationPack: true });
-    expect(ctx.tools.registered.map((tool) => tool.name)).toEqual(["obs_recall"]);
-  });
-
-  it("lets sol-pi.json enable features when row config omits them", async () => {
-    const cwd = await tempDir("sol-pi-root-cwd-");
-    dirs.push(cwd);
-    const { writeFileSync } = await import("node:fs");
-    writeFileSync(join(process.env.DSH_HOME!, "sol-pi.json"), JSON.stringify({ version: 1, observationPack: true }));
-    const ctx = context(cwd);
-    apply(ctx as any, {});
     expect(ctx.tools.registered.map((tool) => tool.name)).toEqual(["obs_recall"]);
   });
 });

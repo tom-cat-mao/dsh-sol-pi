@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as pluginModule from "../src/v2-bash-yield/index.js";
 import {
@@ -46,7 +47,6 @@ afterEach(async () => {
 });
 
 async function setupPlugin(options: {
-  enabled?: boolean;
   yieldMs?: number;
   gpu?: boolean;
   maxJobs?: number;
@@ -108,7 +108,6 @@ async function setupPlugin(options: {
   };
 
   apply(ctx as any, {
-    enabled: options.enabled ?? true,
     ...(options.yieldMs !== undefined ? { yieldMs: options.yieldMs } : {}),
     ...(options.gpu !== undefined ? { gpu: options.gpu } : {}),
     ...(options.maxJobs !== undefined ? { maxJobs: options.maxJobs } : {}),
@@ -155,19 +154,22 @@ describe("v2-bash-yield plugin", () => {
     expect((pluginModule as Record<string, unknown>).default).toBeUndefined();
   });
 
-  it("disabled path registers nothing and attaches no listeners", async () => {
+  it("mounts unconditionally and ignores legacy SoL-Pi JSON enablement flags", async () => {
+    const home = process.env.DSH_HOME!;
+    const { writeFileSync, mkdirSync } = await import("node:fs");
+    mkdirSync(join(home, "agent"), { recursive: true });
+    writeFileSync(join(home, "agent", "sol-pi.json"), JSON.stringify({ version: 1, v2BashYield: false }));
     const ctx = new FakeContext();
     ctx.provide("shell", new FakeShell());
     ctx.provide("workingDirectory", new FakeWorkingDirectory(process.cwd()));
-    const agent = fakeAgent(new FakeSession("disabled", process.cwd()));
+    const agent = fakeAgent(new FakeSession("mounted", process.cwd()));
     agent.ctx = Object.create(ctx);
     ctx.provide("agents", { list: () => [agent] });
 
-    apply(ctx as any, { enabled: false });
     apply(ctx as any, {});
 
-    expect(ctx.tools.registered).toEqual([]);
-    expect(ctx.listeners.size).toBe(0);
+    expect(ctx.tools.registered.map((tool) => tool.name)).toEqual(["bash"]);
+    expect(ctx.listeners.get("tools/post-execute")?.length ?? 0).toBeGreaterThan(0);
   });
 
   it("registers per live and late-created agents without duplicates", async () => {
@@ -179,7 +181,7 @@ describe("v2-bash-yield plugin", () => {
     const agents: any = { list: () => [] };
     ctx.provide("agents", agents);
 
-    apply(ctx as any, { enabled: true });
+    apply(ctx as any, {});
     expect(ctx.tools.registered).toEqual([]);
 
     const agent = fakeAgent(new FakeSession("late-1", cwd));
@@ -199,13 +201,13 @@ describe("v2-bash-yield plugin", () => {
   });
 
   it("advertises dsh-compatible bash schema and yield note", async () => {
-    const plain = await setupPlugin({ enabled: true });
+    const plain = await setupPlugin();
     const bash = plain.tool("bash")!;
     expect(bash.description).toContain(yieldNote(false));
     const props = (bash.parameters as any).properties;
     expect(Object.keys(props)).toEqual(["description", "command", "timeoutMs", "workdir", "run_in_background"]);
 
-    const sandboxed = await setupPlugin({ enabled: true, sandboxMode: "workspace-write" });
+    const sandboxed = await setupPlugin({ sandboxMode: "workspace-write" });
     const sandboxProps = (sandboxed.tool("bash")!.parameters as any).properties;
     expect(Object.keys(sandboxProps)).toEqual([
       "description",
@@ -232,7 +234,6 @@ describe("v2-bash-yield plugin", () => {
 
   it("returns normal foreground result when command completes under wait", async () => {
     const { ctx, agent, cwd } = await setupPlugin({
-      enabled: true,
       yieldMs: 500,
       shellHandler: async () => ({
         exitCode: 0,
@@ -263,7 +264,6 @@ describe("v2-bash-yield plugin", () => {
 
   it("reports non-zero exit code in foreground result", async () => {
     const { ctx, agent } = await setupPlugin({
-      enabled: true,
       yieldMs: 500,
       shellHandler: async () => ({
         exitCode: 2,
@@ -291,7 +291,6 @@ describe("v2-bash-yield plugin", () => {
   it("yields long command with notice and delivers completion notice once on later tool result", async () => {
     let resolveCmd!: (val: any) => void;
     const { ctx, agent, cwd, startedJobs, removedJobs } = await setupPlugin({
-      enabled: true,
       yieldMs: 15,
       withJobs: true,
       shellHandler: () =>
@@ -362,7 +361,6 @@ describe("v2-bash-yield plugin", () => {
     const abortController = new AbortController();
     let seenSpecSignal: AbortSignal | undefined;
     const { ctx, agent, killedJobs, removedJobs } = await setupPlugin({
-      enabled: true,
       yieldMs: 5000,
       withJobs: true,
       shellHandler: (spec) => {
@@ -395,7 +393,7 @@ describe("v2-bash-yield plugin", () => {
   });
 
   it("supports run_in_background both with and without ctx.jobs", async () => {
-    const withJobs = await setupPlugin({ enabled: true, withJobs: true });
+    const withJobs = await setupPlugin({ withJobs: true });
     const res1 = await runTool(
       withJobs.ctx,
       "bash",
@@ -407,7 +405,6 @@ describe("v2-bash-yield plugin", () => {
 
     let resolveBg!: (val: any) => void;
     const withoutJobs = await setupPlugin({
-      enabled: true,
       withJobs: false,
       shellHandler: () => new Promise((r) => { resolveBg = r; }),
     });
@@ -442,7 +439,6 @@ describe("v2-bash-yield plugin", () => {
   it("cleans up active jobs on agent/disposed", async () => {
     let seenSignal: AbortSignal | undefined;
     const { ctx, agent } = await setupPlugin({
-      enabled: true,
       yieldMs: 10,
       shellHandler: (spec) => {
         seenSignal = spec.signal;

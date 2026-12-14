@@ -41,11 +41,18 @@ export interface ModelRegistryLike {
   ): Promise<any>;
 }
 
+export interface ModelOverrides {
+  handoff?: string;
+  judge?: string;
+  summary?: string;
+}
+
 export interface ResolutionContext {
   model?: ModelRecord | null;
   modelRegistry?: ModelRegistryLike | null;
   llm?: any;
   get?: (name: string) => unknown;
+  modelOverrides?: ModelOverrides;
 }
 
 const price = (m: any): number => (Number(m?.cost?.input) || 0) + (Number(m?.cost?.output) || 0);
@@ -90,17 +97,18 @@ function cheapest(
 export const resolveCheapModel = (
   ctx: ResolutionContext,
   env: Record<string, string | undefined> = process.env,
-): ModelRecord | null => cheapest(ctx, env.SOLPI_SUMMARY_MODEL, true);
+): ModelRecord | null => cheapest(ctx, ctx?.modelOverrides?.summary || env.SOLPI_SUMMARY_MODEL, true);
 
 export function resolveHandoffModel(
   ctx: ResolutionContext,
   env: Record<string, string | undefined> = process.env,
 ): ModelRecord | null {
-  const target = cheapest(ctx, env.SOLPI_HANDOFF_MODEL, true);
+  const want = ctx?.modelOverrides?.handoff || env.SOLPI_HANDOFF_MODEL;
+  const target = cheapest(ctx, want, true);
   const main = ctx?.model;
   if (
     target &&
-    env.SOLPI_HANDOFF_MODEL &&
+    want &&
     (!ctx.modelRegistry?.getAvailable?.().some((m) => m.provider === target.provider && m.id === target.id) ||
       ctx.modelRegistry?.hasConfiguredAuth?.(target) !== true)
   )
@@ -115,7 +123,7 @@ export function resolveHandoffModel(
 export const resolveJudgeModel = (
   ctx: ResolutionContext,
   env: Record<string, string | undefined> = process.env,
-): ModelRecord | null => cheapest(ctx, env.SOLPI_JUDGE_MODEL, false);
+): ModelRecord | null => cheapest(ctx, ctx?.modelOverrides?.judge || env.SOLPI_JUDGE_MODEL, false);
 
 const TRANSIENT_RE = /\b(429|500|502|503|504|529)\b|rate.?limit|overloaded|capacity/i;
 

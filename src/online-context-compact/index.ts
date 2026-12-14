@@ -1,11 +1,12 @@
-import type { Context } from "@deepseek-ai/cordis";
+import type { Context, Volatile } from "@deepseek-ai/cordis";
 import { createUserMessage, type Message, type UserMessage } from "@deepseek-ai/dsh-llm";
 import type { Session, SessionEvent } from "@deepseek-ai/dsh-session";
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from "@deepseek-ai/dsh-tools";
 import z from "@deepseek-ai/schemastery";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { defaultAgentDir, loadSolPiConfig } from "../config.js";
+import { DEFAULT_CACHE_WRITE_READ_RATIO } from "../config.js";
+import { configValue, type ConfigSlot } from "../volatile.js";
 import { onlineCompactRoot } from "../runtime-paths.js";
 import {
   DEFAULT_COMPACTION_ECONOMICS,
@@ -62,17 +63,22 @@ declare module "@deepseek-ai/dsh-llm" {
 }
 
 export interface Config {
-  enabled?: boolean;
-  projectConfig?: boolean;
-  cacheWriteReadRatio?: number;
-  keepRecentTokens?: number;
+  cacheWriteReadRatio: number;
+  keepRecentTokens: number;
 }
 
-export const Config: z<Config> = z.object({
-  enabled: z.boolean(),
-  projectConfig: z.boolean().default(false),
-  cacheWriteReadRatio: z.number(),
-  keepRecentTokens: z.number().step(1).min(1).default(DEFAULT_KEEP_RECENT_TOKENS),
+export interface PluginConfig {
+  cacheWriteReadRatio: Volatile<Config["cacheWriteReadRatio"]>;
+  keepRecentTokens: Volatile<Config["keepRecentTokens"]>;
+}
+
+export const Config: z<Partial<Config>, PluginConfig> = z.object({
+  cacheWriteReadRatio: z.number().min(0).max(1000).default(DEFAULT_CACHE_WRITE_READ_RATIO)
+    .description("Cache write-to-read cost ratio used when pricing compaction economics.")
+    .volatile(),
+  keepRecentTokens: z.number().step(1).min(1).max(100_000_000).default(DEFAULT_KEEP_RECENT_TOKENS)
+    .description("Estimated recent tokens kept outside the superseded archive range.")
+    .volatile(),
 });
 
 interface Logger {
@@ -220,14 +226,12 @@ function estimateContextTokens(ctx: Context, session: Session): number {
   return total;
 }
 
-export function apply(ctx: Context, config: Config = {}): void {
-  const fileConfig = loadSolPiConfig(process.cwd(), defaultAgentDir(), config.projectConfig === true);
-  const enabled = config.enabled ?? fileConfig.onlineContextCompact;
-  if (!enabled) return;
-
-  const keepRecentTokens = resolveKeepRecentTokens(config.keepRecentTokens);
-  const cacheWriteReadRatio = resolveCacheWriteReadRatio(
-    config.cacheWriteReadRatio ?? fileConfig.cacheWriteReadRatio,
+export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {}): void {
+  const keepRecentTokens = (): number => resolveKeepRecentTokens(
+    configValue(config.keepRecentTokens as ConfigSlot<number>, DEFAULT_KEEP_RECENT_TOKENS),
+  );
+  const cacheWriteReadRatio = (): number | null => resolveCacheWriteReadRatio(
+    configValue(config.cacheWriteReadRatio as ConfigSlot<number>, DEFAULT_CACHE_WRITE_READ_RATIO),
   );
   const states = new Map<string, OnlineState>();
   const pendingBoundaries = new Map<string, { toolCallId: string }>();
@@ -352,6 +356,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (decision.kind === "reject") return decision;
     const session = payload.agent.session;
     const sessionId = session.id;
+    const keepRecentTokensNow = keepRecentTokens();
+    const cacheWriteReadRatioNow = cacheWriteReadRatio();
     let state = await ensureState(sessionId);
     const contextTokens = estimateContextTokens(ctx, session);
     let reminder: UserMessage | undefined;
@@ -371,7 +377,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         const writeTokens = contextTokens > 0
           ? contextTokens
           : visible.reduce((sum, message) => sum + estimateMessageTokens(message), 0);
-        const archiveTokens = estimateProjectedCompactionTokens(entries, keepRecentTokens, visible);
+        const archiveTokens = estimateProjectedCompactionTokens(entries, keepRecentTokensNow, visible);
         const window = await resolveContextWindow(
           ctx,
           session,
@@ -398,7 +404,7 @@ export function apply(ctx: Context, config: Config = {}): void {
               : state.requestCount - state.lastCompactionRequestCount,
           carriedDebtTokens: state.cacheDebtTokens,
           cacheDebtRepaymentTokens: state.cacheDebtRepaymentTokens,
-          cacheWriteReadRatio,
+          cacheWriteReadRatio: cacheWriteReadRatioNow,
           economics: DEFAULT_COMPACTION_ECONOMICS,
         });
         if (priced.compact && archiveTokens > 0) {

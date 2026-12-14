@@ -4,12 +4,13 @@
  * surface replacements, measured-work signals, savings accounting and priced
  * compaction using the ported pure SoL-Pi v2 policy.
  */
-import type { Context } from "@deepseek-ai/cordis";
+import type { Context, Volatile } from "@deepseek-ai/cordis";
 import { createUserMessage, type Message } from "@deepseek-ai/dsh-llm";
 import { KNOWN_SESSION_EVENT_TYPES, type Session, type SessionEvent } from "@deepseek-ai/dsh-session";
 import { randomUUID } from "node:crypto";
 import z from "@deepseek-ai/schemastery";
 import { defaultAgentDir, loadSolPiConfig } from "../config.js";
+import { configValue, type ConfigSlot } from "../volatile.js";
 import { createController, type Controller, type ControllerCtx, type JobsPort, type PiHost } from "./controller.js";
 import {
   DshModelRegistry,
@@ -50,13 +51,27 @@ export const name = "sol-pi-v2-handoff";
 export const inject = ["llm"];
 
 export interface Config {
-  enabled?: boolean;
-  projectConfig?: boolean;
+  handoffModel: string;
+  judgeModel: string;
+  summaryModel: string;
 }
 
-export const Config: z<Config> = z.object({
-  enabled: z.boolean(),
-  projectConfig: z.boolean().default(false),
+export interface PluginConfig {
+  handoffModel: Volatile<Config["handoffModel"]>;
+  judgeModel: Volatile<Config["judgeModel"]>;
+  summaryModel: Volatile<Config["summaryModel"]>;
+}
+
+export const Config: z<Partial<Config>, PluginConfig> = z.object({
+  handoffModel: z.string().max(256).default("")
+    .description("Optional provider/model-id override for the cheap hand-off model; empty uses SOLPI_HANDOFF_MODEL or measured pairs.")
+    .volatile(),
+  judgeModel: z.string().max(256).default("")
+    .description("Optional provider/model-id override for the judge model; empty uses SOLPI_JUDGE_MODEL or the cheapest available model.")
+    .volatile(),
+  summaryModel: z.string().max(256).default("")
+    .description("Optional provider/model-id override for the summary/note model; empty uses SOLPI_SUMMARY_MODEL or the cheapest available model.")
+    .volatile(),
 });
 
 interface Logger {
@@ -129,6 +144,7 @@ export function resolveCompactionService(
   );
 }
 
+/** @deprecated Row `disabled` controls activation; kept for legacy SoL-Pi JSON diagnostics. */
 export function v2HandoffEnabled(
   configured: boolean | undefined,
   projectConfig: boolean,
@@ -218,8 +234,14 @@ function seedModelsFromEntries(state: SessionState): void {
   }
 }
 
-export function apply(ctx: Context, config: Config = {}): void {
-  if (!v2HandoffEnabled(config.enabled, config.projectConfig === true)) return;
+export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {}): void {
+  const override = (value: ConfigSlot<string>): string | undefined =>
+    configValue(value, "").trim() || undefined;
+  const modelOverrides = {
+    get handoff() { return override(config.handoffModel as ConfigSlot<string>); },
+    get judge() { return override(config.judgeModel as ConfigSlot<string>); },
+    get summary() { return override(config.summaryModel as ConfigSlot<string>); },
+  };
 
   for (const eventType of [V2_EVENT, V2_RETRY_EVENT]) {
     if (!KNOWN_SESSION_EVENT_TYPES.has(eventType)) {
@@ -262,6 +284,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       modelRegistry: registry,
       cwd: session.header?.cwd ?? (agent?.session?.header?.cwd ?? process.cwd()),
       mode: "print",
+      modelOverrides,
       ui: { notify: (message) => (logger(ctx) ?? console).warn(message), setStatus: () => {} },
       sessionManager: {
         getBranch: () => piEntriesFromSession(session),

@@ -2,6 +2,7 @@
   "name": "dsh-sol-pi",
   "version": "0.1.0",
   "description": "SoL-Pi efficiency mechanisms for DeepSeek Harness: Action Fusion, Observation Pack, Evidence-Preserving Reducer, Online Context Compact",
+  "icon": "./assets/icon.svg",
   "type": "module",
   "license": "MIT",
   "main": "lib/index.js",
@@ -14,14 +15,41 @@
     "./online-context-compact": { "types": "./lib/types/online-context-compact/index.d.ts", "default": "./lib/online-context-compact/index.js" },
     "./v2-handoff": { "types": "./lib/types/v2-handoff/index.d.ts", "default": "./lib/v2-handoff/index.js" },
     "./v2-bash-yield": { "types": "./lib/types/v2-bash-yield/index.d.ts", "default": "./lib/v2-bash-yield/index.js" },
+    "./client": "./lib/client.js",
     "./config": { "types": "./lib/types/config.d.ts", "default": "./lib/config.js" },
+    "./icon": "./assets/icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./action-fusion/locale/*.json": "./locale/action-fusion/*.json",
+    "./action-fusion/icon": "./assets/icons/action-fusion.svg",
+    "./observation-pack/locale/*.json": "./locale/observation-pack/*.json",
+    "./observation-pack/icon": "./assets/icons/observation-pack.svg",
+    "./evidence-preserving-reducer/locale/*.json": "./locale/evidence-preserving-reducer/*.json",
+    "./evidence-preserving-reducer/icon": "./assets/icons/evidence-preserving-reducer.svg",
+    "./online-context-compact/locale/*.json": "./locale/online-context-compact/*.json",
+    "./online-context-compact/icon": "./assets/icons/online-context-compact.svg",
+    "./v2-handoff/locale/*.json": "./locale/v2-handoff/*.json",
+    "./v2-handoff/icon": "./assets/icons/v2-handoff.svg",
+    "./v2-bash-yield/locale/*.json": "./locale/v2-bash-yield/*.json",
+    "./v2-bash-yield/icon": "./assets/icons/v2-bash-yield.svg",
     "./package.json": "./package.json"
   },
-  "files": ["lib", "src", "cordis.patch.yml", "README.md", "LICENSE"],
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "files": ["lib", "src", "cordis.patch.yml", "locale", "assets", "README.md", "README.zh.md", "LICENSE"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ],
+      "external": []
+    }
+  },
   "engines": { "node": ">=22.19.0", "dsh": ">=0.3.0-rc.2 <0.4.0" },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/build-client.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

@@ -1,89 +1,46 @@
 import type { Context } from "@deepseek-ai/cordis";
 import z from "@deepseek-ai/schemastery";
-import { apply as actionFusionApply, type Config as ActionFusionConfig } from "./action-fusion/index.js";
-import { apply as observationPackApply, type Config as ObservationPackConfig } from "./observation-pack/index.js";
-import { apply as reducerApply, type Config as ReducerConfig } from "./evidence-preserving-reducer/index.js";
-import { apply as onlineCompactApply, type Config as OnlineCompactConfig } from "./online-context-compact/index.js";
-import { apply as v2HandoffApply, type Config as V2HandoffConfig } from "./v2-handoff/index.js";
-import { apply as bashYieldApply, type Config as BashYieldConfig } from "./v2-bash-yield/index.js";
-import { defaultAgentDir, loadSolPiConfig, type SolPiConfig } from "./config.js";
+import { apply as actionFusionApply } from "./action-fusion/index.js";
+import { apply as observationPackApply } from "./observation-pack/index.js";
+import { apply as reducerApply } from "./evidence-preserving-reducer/index.js";
+import { apply as onlineCompactApply } from "./online-context-compact/index.js";
+import { apply as v2HandoffApply } from "./v2-handoff/index.js";
+import { apply as bashYieldApply } from "./v2-bash-yield/index.js";
+import type { SolPiConfig } from "./config.js";
 
 export const name = "sol-pi";
-export const inject = ["agents", "tools", "fs", "llm", "sessions", "systemPrompt", "shell", "workingDirectory"];
+export const inject: string[] = [];
 
-export interface Config {
-  actionFusion?: boolean;
-  observationPack?: boolean;
-  evidencePreservingReducer?: boolean;
-  evidencePreservingReducerModel?: string;
-  evidencePreservingReducerProvider?: string;
-  onlineContextCompact?: boolean;
-  v2Handoff?: boolean;
-  v2BashYield?: boolean;
-  cacheWriteReadRatio?: number;
-  projectConfig?: boolean;
-}
+export type Config = Record<string, never>;
 
-export const Config: z<Config> = z.object({
-  actionFusion: z.boolean(),
-  observationPack: z.boolean(),
-  evidencePreservingReducer: z.boolean(),
-  evidencePreservingReducerModel: z.string(),
-  evidencePreservingReducerProvider: z.string(),
-  onlineContextCompact: z.boolean(),
-  v2Handoff: z.boolean(),
-  v2BashYield: z.boolean(),
-  cacheWriteReadRatio: z.number(),
-  projectConfig: z.boolean().default(false),
-});
+export const Config = z.object({});
 
-export function apply(ctx: Context, config: Config = {}): void {
-  const projectConfig = config.projectConfig === true;
-  const fileConfig = loadSolPiConfig(process.cwd(), defaultAgentDir(), projectConfig);
-  const reducerModel = config.evidencePreservingReducerModel ?? fileConfig.evidencePreservingReducerModel;
-  const reducerProvider = config.evidencePreservingReducerProvider ?? fileConfig.evidencePreservingReducerProvider;
-  const cacheWriteReadRatio = config.cacheWriteReadRatio ?? fileConfig.cacheWriteReadRatio;
-  actionFusionApply(ctx, {
-    enabled: config.actionFusion ?? fileConfig.actionFusion,
-    projectConfig,
-  } satisfies ActionFusionConfig);
-  observationPackApply(ctx, {
-    enabled: config.observationPack ?? fileConfig.observationPack,
-    projectConfig,
-  } satisfies ObservationPackConfig);
-  reducerApply(ctx, {
-    enabled: config.evidencePreservingReducer ?? fileConfig.evidencePreservingReducer,
-    projectConfig,
-    reducerModel,
-    reducerProvider,
-  } satisfies ReducerConfig);
-  onlineCompactApply(ctx, {
-    enabled: config.onlineContextCompact ?? fileConfig.onlineContextCompact,
-    projectConfig,
-    cacheWriteReadRatio,
-  } satisfies OnlineCompactConfig);
-  v2HandoffApply(ctx, {
-    enabled: config.v2Handoff ?? fileConfig.v2Handoff,
-    projectConfig,
-  } satisfies V2HandoffConfig);
-  bashYieldApply(ctx, {
-    enabled: config.v2BashYield,
-    projectConfig,
-  } satisfies BashYieldConfig);
-}
+/**
+ * Bare package host row. Mechanism activation is owned by the six `dsh-sol-pi/*`
+ * Loader rows and their native row switches; this row only anchors the package
+ * so the browser half can attach to `dsh-sol-pi` via dsh-client-modules.
+ */
+export function apply(_ctx: Context, _config: Config = {}): void {}
 
+/**
+ * Legacy programmatic composition helper for a parsed SoL-Pi JSON config.
+ * Loader bundle rows ignore SoL-Pi JSON feature flags; mount the six subpath
+ * rows and use their row `disabled` switches instead.
+ */
 export function registerConfiguredFeatures(ctx: Context, config: SolPiConfig): void {
-  apply(ctx, {
-    actionFusion: config.actionFusion,
-    observationPack: config.observationPack,
-    evidencePreservingReducer: config.evidencePreservingReducer,
-    evidencePreservingReducerModel: config.evidencePreservingReducerModel,
-    evidencePreservingReducerProvider: config.evidencePreservingReducerProvider,
-    onlineContextCompact: config.onlineContextCompact,
-    v2Handoff: config.v2Handoff,
-    v2BashYield: config.v2BashYield,
-    cacheWriteReadRatio: config.cacheWriteReadRatio,
-  });
+  if (config.actionFusion) actionFusionApply(ctx, {});
+  if (config.observationPack) observationPackApply(ctx, {});
+  if (config.evidencePreservingReducer) {
+    reducerApply(ctx, {
+      reducerModel: config.evidencePreservingReducerModel,
+      reducerProvider: config.evidencePreservingReducerProvider,
+    });
+  }
+  if (config.onlineContextCompact) {
+    onlineCompactApply(ctx, { cacheWriteReadRatio: config.cacheWriteReadRatio });
+  }
+  if (config.v2Handoff) v2HandoffApply(ctx, {});
+  if (config.v2BashYield) bashYieldApply(ctx, {});
 }
 
 export {

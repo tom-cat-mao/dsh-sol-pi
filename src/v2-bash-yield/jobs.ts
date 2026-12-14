@@ -144,7 +144,7 @@ export interface BackgroundJobsOptions {
   readonly yieldText: (minutes: number, job: number, pid?: number | null, dshJobId?: string) => string;
   readonly live?: LiveJobs;
   readonly warn?: (ctx: JobContext, code: string, message: string) => void;
-  readonly maxJobs?: number;
+  readonly maxJobs?: number | (() => number);
   readonly sameModel?: (a: unknown, b: unknown) => boolean;
 }
 
@@ -287,6 +287,7 @@ export function backgroundJobs(options: BackgroundJobsOptions): BackgroundJobsCo
     maxJobs = DEFAULT_MAX_JOBS,
     sameModel = defaultSameModel,
   } = options;
+  const maxJobsLimit = (): number => (typeof maxJobs === "function" ? maxJobs() : maxJobs);
 
   const jobs = new Map<string, JobResultRecord | null>();
   const commands = new Map<string, { job: number; command: string }>();
@@ -315,10 +316,11 @@ export function backgroundJobs(options: BackgroundJobsOptions): BackgroundJobsCo
   };
 
   function pruneIfNeeded(ctx: JobContext | undefined): void {
-    if (jobs.size <= maxJobs) return;
+    const limit = maxJobsLimit();
+    if (jobs.size <= limit) return;
     const deliveredSet = new Set(deliveries(ctx).map((d) => d.launch));
     for (const [launch, result] of jobs) {
-      if (jobs.size <= maxJobs) break;
+      if (jobs.size <= limit) break;
       if (result !== null && deliveredSet.has(launch) && !reserved.has(launch)) {
         jobs.delete(launch);
         commands.delete(launch);
@@ -523,11 +525,12 @@ export function backgroundJobs(options: BackgroundJobsOptions): BackgroundJobsCo
     }
 
     const activeCount = [...jobs.values()].filter((v) => v === null).length;
-    if (activeCount >= maxJobs) {
+    const activeLimit = maxJobsLimit();
+    if (activeCount >= activeLimit) {
       warn?.(
         ctx,
         "bash-yield-limit",
-        `Active background job limit (${maxJobs}) reached; waiting for ordinary bash result.`,
+        `Active background job limit (${activeLimit}) reached; waiting for ordinary bash result.`,
       );
       const settled = await run;
       if (settled.kind === "settled" && "err" in settled && settled.err !== undefined) throw settled.err;

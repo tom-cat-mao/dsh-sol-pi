@@ -40,7 +40,7 @@ afterEach(async () => {
   await cleanupDirs(dirs);
 });
 
-async function setup(options: { enabled?: boolean; shellHandler?: (spec: any) => any } = {}) {
+async function setup(options: { thenRunDefaultTimeoutSeconds?: number; shellHandler?: (spec: any) => any } = {}) {
   const cwd = await tempDir("sol-pi-af-");
   dirs.push(cwd);
   const fs = new FakeFs();
@@ -55,16 +55,16 @@ async function setup(options: { enabled?: boolean; shellHandler?: (spec: any) =>
   agent.ctx = Object.create(ctx);
   const agents = { list: () => [agent] };
   ctx.provide("agents", agents);
-  apply(ctx as any, { enabled: options.enabled ?? true });
+  apply(ctx as any, options.thenRunDefaultTimeoutSeconds === undefined ? {} : { thenRunDefaultTimeoutSeconds: options.thenRunDefaultTimeoutSeconds });
   const tool = (name: string) => ctx.tools.registered.find((candidate) => candidate.name === name)!;
   return { ctx, fs, shell, cwd, agent, session, tool, agents };
 }
 
 describe("Action Fusion", () => {
-  it("advertises then_run only when enabled", async () => {
-    const enabled = await setup({ enabled: true });
+  it("advertises then_run on edit and write", async () => {
+    const mounted = await setup();
     for (const name of ["write", "edit"]) {
-      const properties = (enabled.tool(name).parameters as any).properties;
+      const properties = (mounted.tool(name).parameters as any).properties;
       expect(properties.then_run).toMatchObject({
         type: "object",
         properties: {
@@ -75,12 +75,10 @@ describe("Action Fusion", () => {
       });
       expect(properties.then_run.description).toContain(`after the ${name} succeeds`);
     }
-    const disabled = await setup({ enabled: false });
-    expect(disabled.ctx.tools.registered).toEqual([]);
   });
 
   it("keeps built-in dsh parameters and output contracts", async () => {
-    const { tool } = await setup({ enabled: true });
+    const { tool } = await setup();
     expect(Object.keys((tool("write").parameters as any).properties)).toEqual(["file_path", "content", "then_run"]);
     expect(Object.keys((tool("edit").parameters as any).properties)).toEqual([
       "file_path",
@@ -101,7 +99,7 @@ describe("Action Fusion", () => {
     ctx.provide("workingDirectory", new FakeWorkingDirectory(cwd));
     const agents: any = { list: () => [] };
     ctx.provide("agents", agents);
-    apply(ctx as any, { enabled: true });
+    apply(ctx as any, {});
     expect(ctx.tools.registered).toEqual([]);
     const agent = fakeAgent(new FakeSession("late", cwd));
     agent.ctx = Object.create(ctx);
@@ -135,6 +133,23 @@ describe("Action Fusion", () => {
     expect(fs.writes).toHaveLength(1);
     expect(ctx.emitted.some((entry) => entry.name === "fs/observed")).toBe(true);
     expect(ctx.emitted.some((entry) => entry.name === "fs/write-intent")).toBe(false);
+  });
+
+  it("applies the configured then_run default timeout when the model omits one", async () => {
+    const { ctx, shell, agent } = await setup({
+      thenRunDefaultTimeoutSeconds: 7,
+      shellHandler: async (spec) => {
+        expect(spec.timeoutMs).toBe(7_000);
+        return { exitCode: 0, signal: null, timedOut: false, aborted: false, stdout: { text: "ok\n" }, stderr: { text: "" } };
+      },
+    });
+    const { result } = await runTool(ctx, "write", {
+      file_path: "default-timeout.txt",
+      content: "x",
+      then_run: { command: "check default" },
+    }, { agent });
+    expect(result.isError).toBe(false);
+    expect(shell.commands).toEqual(["check default"]);
   });
 
   it("runs edit then_run after the edited content is visible", async () => {

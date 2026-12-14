@@ -9,10 +9,10 @@ export const REDUCER_RECEIPT_PREFIX = "sol_pi_evidence_receipt_v1" as const;
 export const MAX_EVIDENCE_ITEMS = 12;
 export const MAX_QUOTE_CHARS = 600;
 
-const DEFAULT_MIN_BYTES = 4_096;
+export const DEFAULT_MIN_BYTES = 4_096;
 const DEFAULT_MAX_CHARS = 600_000;
 const DEFAULT_MAX_OUTPUT_TOKENS = 2_048;
-const DEFAULT_TIMEOUT_MS = 90_000;
+export const DEFAULT_TIMEOUT_MS = 90_000;
 
 export const DEFAULT_REDUCER_PROVIDER = ["openai", "codex"].join("-");
 export const DEFAULT_REDUCER_MODEL = ["gpt-5.6", "luna"].join("-");

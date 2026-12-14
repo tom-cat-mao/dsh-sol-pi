@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Evidence-Preserving Reducer（保真归约）",
+    "description": "将冗长诊断输出精简为受归档原文校验的紧凑摘要。"
+  }
+}

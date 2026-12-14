@@ -189,7 +189,7 @@ export function createController(pi: PiHost, opts: ControllerOptions = {}) {
   const version = (): string => "sol-pi-v2";
   const warned = new Set<string>();
   const owner = (ctx: ControllerCtx): ResolutionContext =>
-    s.main ? { model: s.main, modelRegistry: ctx.modelRegistry } : ctx;
+    s.main ? { model: s.main, modelRegistry: ctx.modelRegistry, modelOverrides: ctx.modelOverrides } : ctx;
   const jobs: JobsPort = opts.jobs ?? NO_JOBS;
 
   function configure(ctx: ControllerCtx): void {
@@ -200,7 +200,8 @@ export function createController(pi: PiHost, opts: ControllerOptions = {}) {
       ["SUMMARY", resolveCheapModel],
     ] as const) {
       const variable = `SOLPI_${role}_MODEL`;
-      const model = process.env[variable];
+      const keyName = role.toLowerCase() as "handoff" | "judge" | "summary";
+      const model = ctx.modelOverrides?.[keyName] || process.env[variable];
       const key = `${variable}=${model}`;
       if (!model || !ctx?.modelRegistry || warned.has(key) || resolve(owner(ctx))) continue;
       warned.add(key);
@@ -717,7 +718,8 @@ export function createController(pi: PiHost, opts: ControllerOptions = {}) {
       restore(ctx);
       const P = pricesOf(ctx?.model?.cost);
       const cheap = P.read > 0 ? resolveCheapModel(owner(ctx)) : null;
-      if (!cheap || (!process.env.SOLPI_SUMMARY_MODEL && sameModel(cheap, ctx.model))) return undefined;
+      const summaryOverride = ctx.modelOverrides?.summary || process.env.SOLPI_SUMMARY_MODEL;
+      if (!cheap || (!summaryOverride && sameModel(cheap, ctx.model))) return undefined;
       const at = new Map(
         (ctx?.sessionManager?.getBranch?.() ?? [])
           .filter((e) => e?.type === "message")

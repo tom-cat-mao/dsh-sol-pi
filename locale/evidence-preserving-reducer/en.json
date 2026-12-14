@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Evidence-Preserving Reducer",
+    "description": "Distill long diagnostic outputs into compact receipts verified against archived lines."
+  }
+}

@@ -1,9 +1,9 @@
-import type { Context } from "@deepseek-ai/cordis";
+import type { Context, Volatile } from "@deepseek-ai/cordis";
 import { join } from "node:path";
 import { KNOWN_SESSION_EVENT_TYPES, type Session } from "@deepseek-ai/dsh-session";
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from "@deepseek-ai/dsh-tools";
 import z from "@deepseek-ai/schemastery";
-import { defaultAgentDir, loadSolPiConfig } from "../config.js";
+import { configValue, type ConfigSlot } from "../volatile.js";
 import { observationRoot, runtimeRoot } from "../runtime-paths.js";
 import { createLedger, type Ledger } from "./ledger.js";
 import {
@@ -37,17 +37,22 @@ const RECALL_LIMITS = {
 };
 
 export interface Config {
-  enabled?: boolean;
-  projectConfig?: boolean;
-  thresholdBytes?: number;
-  fullSends?: number;
+  thresholdBytes: number;
+  fullSends: number;
 }
 
-export const Config: z<Config> = z.object({
-  enabled: z.boolean(),
-  projectConfig: z.boolean().default(false),
-  thresholdBytes: z.number().step(1).min(1).default(THRESHOLD_BYTES),
-  fullSends: z.number().step(1).min(1).default(FULL_SENDS),
+export interface PluginConfig {
+  thresholdBytes: Volatile<Config["thresholdBytes"]>;
+  fullSends: Volatile<Config["fullSends"]>;
+}
+
+export const Config: z<Partial<Config>, PluginConfig> = z.object({
+  thresholdBytes: z.number().step(1).min(1).max(100_000_000).default(THRESHOLD_BYTES)
+    .description("Minimum UTF-8 byte size of a pure-text tool result before Observation Pack archives it.")
+    .volatile(),
+  fullSends: z.number().step(1).min(1).max(1000).default(FULL_SENDS)
+    .description("Number of full provider requests that still receive the original result before replacing it with a handle.")
+    .volatile(),
 });
 
 interface Logger {
@@ -161,13 +166,9 @@ export async function packSession(
   return targets;
 }
 
-export function apply(ctx: Context, config: Config = {}): void {
-  const fileConfig = loadSolPiConfig(process.cwd(), defaultAgentDir(), config.projectConfig === true);
-  const enabled = config.enabled ?? fileConfig.observationPack;
-  if (!enabled) return;
-
-  const thresholdBytes = config.thresholdBytes ?? THRESHOLD_BYTES;
-  const fullSends = config.fullSends ?? FULL_SENDS;
+export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {}): void {
+  const thresholdBytes = (): number => configValue(config.thresholdBytes as ConfigSlot<number>, THRESHOLD_BYTES);
+  const fullSends = (): number => configValue(config.fullSends as ConfigSlot<number>, FULL_SENDS);
   const sentCounts = new Map<string, number>();
   const ledgers = new Map<string, Ledger>();
   const ledgerFor = (sessionId: string): Ledger => {
@@ -265,8 +266,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (!payload.signal?.aborted) {
       try {
         await packSession(payload.agent.session, {
-          thresholdBytes,
-          fullSends,
+          thresholdBytes: thresholdBytes(),
+          fullSends: fullSends(),
           sentCounts,
         });
       } catch (error) {

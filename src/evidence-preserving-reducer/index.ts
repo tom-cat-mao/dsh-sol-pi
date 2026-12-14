@@ -1,11 +1,15 @@
-import type { Context } from "@deepseek-ai/cordis";
+import type { Context, Volatile } from "@deepseek-ai/cordis";
 import type { ContentBlock } from "@deepseek-ai/dsh-llm";
 import z from "@deepseek-ai/schemastery";
-import { defaultAgentDir, loadSolPiConfig } from "../config.js";
+import { configValue, type ConfigSlot } from "../volatile.js";
 import { reducerRoot } from "../runtime-paths.js";
 import { archiveBody, archiveRoot, type ArchiveObject } from "./archive.js";
 import { reducibleToolResult } from "./candidate.js";
 import {
+  DEFAULT_MIN_BYTES,
+  DEFAULT_REDUCER_MODEL,
+  DEFAULT_REDUCER_PROVIDER,
+  DEFAULT_TIMEOUT_MS,
   DIAGNOSTIC_COMMAND,
   isRecord,
   LIKELY_SECRET,
@@ -23,21 +27,32 @@ export const name = "sol-pi-evidence-preserving-reducer";
 export const inject = ["tools"];
 
 export interface Config {
-  enabled?: boolean;
-  projectConfig?: boolean;
-  reducerModel?: string;
-  reducerProvider?: string;
-  minBytes?: number;
-  timeoutMs?: number;
+  reducerModel: string;
+  reducerProvider: string;
+  minBytes: number;
+  timeoutMs: number;
 }
 
-export const Config: z<Config> = z.object({
-  enabled: z.boolean(),
-  projectConfig: z.boolean().default(false),
-  reducerModel: z.string(),
-  reducerProvider: z.string(),
-  minBytes: z.number().step(1).min(1),
-  timeoutMs: z.number().step(1).min(1),
+export interface PluginConfig {
+  reducerModel: Volatile<Config["reducerModel"]>;
+  reducerProvider: Volatile<Config["reducerProvider"]>;
+  minBytes: Volatile<Config["minBytes"]>;
+  timeoutMs: Volatile<Config["timeoutMs"]>;
+}
+
+export const Config: z<Partial<Config>, PluginConfig> = z.object({
+  reducerProvider: z.string().min(1).max(256).default(DEFAULT_REDUCER_PROVIDER)
+    .description("Provider id used for the auxiliary reducer model call.")
+    .volatile(),
+  reducerModel: z.string().min(1).max(256).default(DEFAULT_REDUCER_MODEL)
+    .description("Model id used for the auxiliary reducer model call.")
+    .volatile(),
+  minBytes: z.number().step(1).min(1).max(100_000_000).default(DEFAULT_MIN_BYTES)
+    .description("Minimum UTF-8 byte size of a reducible tool result before the reducer is called.")
+    .volatile(),
+  timeoutMs: z.number().step(1).min(1).max(3_600_000).default(DEFAULT_TIMEOUT_MS)
+    .description("Maximum time in milliseconds for one reducer model call.")
+    .volatile(),
 });
 
 function errorName(error: unknown): string | undefined {
@@ -168,18 +183,12 @@ export async function reduceToolResult(
   return { content: reducible.projectReceipt(receipt) };
 }
 
-export function apply(ctx: Context, config: Config = {}): void {
-  const agentDir = defaultAgentDir();
-  const fileConfig = loadSolPiConfig(process.cwd(), agentDir, config.projectConfig === true);
-  const enabled = config.enabled ?? fileConfig.evidencePreservingReducer;
-  if (!enabled) return;
-  const options: ReducerConfigOptions = {
-    reducerModel: config.reducerModel ?? fileConfig.evidencePreservingReducerModel,
-    reducerProvider: config.reducerProvider ?? fileConfig.evidencePreservingReducerProvider,
-    ...(config.minBytes === undefined ? {} : { minBytes: config.minBytes }),
-    ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }),
-  };
-  const states = new Map<string, { config: ReducerConfig; journal: Journal }>();
+export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {}): void {
+  const reducerModel = (): string => configValue(config.reducerModel as ConfigSlot<string>, DEFAULT_REDUCER_MODEL).trim() || DEFAULT_REDUCER_MODEL;
+  const reducerProvider = (): string => configValue(config.reducerProvider as ConfigSlot<string>, DEFAULT_REDUCER_PROVIDER).trim() || DEFAULT_REDUCER_PROVIDER;
+  const minBytes = (): number => configValue(config.minBytes as ConfigSlot<number>, DEFAULT_MIN_BYTES);
+  const timeoutMs = (): number => configValue(config.timeoutMs as ConfigSlot<number>, DEFAULT_TIMEOUT_MS);
+  const states = new Map<string, Journal>();
 
   ctx.on("tools/post-execute", async (exec, result, next) => {
     const decision = await next();
@@ -194,15 +203,21 @@ export function apply(ctx: Context, config: Config = {}): void {
     } catch {
       return decision;
     }
-    let state = states.get(root);
-    if (state === undefined) {
-      const reducerConfig = loadReducerConfig(root, options);
-      state = { config: reducerConfig, journal: createJournal(reducerConfig) };
-      states.set(root, state);
+    const options: ReducerConfigOptions = {
+      reducerModel: reducerModel(),
+      reducerProvider: reducerProvider(),
+      minBytes: minBytes(),
+      timeoutMs: timeoutMs(),
+    };
+    const reducerConfig: ReducerConfig = loadReducerConfig(root, options);
+    let journal = states.get(root);
+    if (journal === undefined) {
+      journal = createJournal(reducerConfig);
+      states.set(root, journal);
     }
     let reduced;
     try {
-      reduced = await reduceToolResult(ctx, state.journal, state.config, {
+      reduced = await reduceToolResult(ctx, journal, reducerConfig, {
         toolName: exec.name,
         toolCallId: exec.callId,
         input: exec.arguments,

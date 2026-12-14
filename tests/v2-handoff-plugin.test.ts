@@ -167,7 +167,7 @@ function setup(opts: { model?: any; handler?: (options: any) => string } = {}) {
   session.onEvent = (s, event) => {
     for (const listener of ctx.listeners.get("session/event") ?? []) listener(s, event);
   };
-  apply(ctx as any, { enabled: true });
+  apply(ctx as any, {});
   const selectListener = ctx.listeners.get("model/selection") ?? [];
   void selectListener;
   return { ctx, llm, session, agent, sections, model };
@@ -250,13 +250,7 @@ describe("SoL-Pi v2 dsh plugin wiring", () => {
     expect(Config).toBeDefined();
   });
 
-  it("stays disabled unless enabled by row config, file config or env", () => {
-    const ctx = new FakeContext();
-    apply(ctx as any, {});
-    expect(ctx.listeners.get("agent/pre-step")).toBeUndefined();
-    expect(ctx.listeners.get("session/event")).toBeUndefined();
-
-    // A legacy Pi config with only v1 features keeps v2 off.
+  it("mounts unconditionally regardless of legacy SoL-Pi JSON or env flags", () => {
     const root = mkdtempSync(join(tmpdir(), "sol-pi-v2-cfg-"));
     dirs.push(root);
     const restore = withDshHome(root);
@@ -265,21 +259,18 @@ describe("SoL-Pi v2 dsh plugin wiring", () => {
       mkdirSync(agentDir, { recursive: true });
       writeFileSync(
         join(agentDir, "sol-pi.json"),
-        JSON.stringify({ version: 1, actionFusion: true, observationPack: true }),
+        JSON.stringify({ version: 1, actionFusion: true, observationPack: true, v2Handoff: false }),
       );
-      expect(v2HandoffEnabled(undefined, false)).toBe(false);
-      const disabled = new FakeContext();
-      apply(disabled as any, {});
-      expect(disabled.listeners.get("agent/pre-step")).toBeUndefined();
-
-      writeFileSync(join(agentDir, "sol-pi.json"), JSON.stringify({ version: 1, actionFusion: true, observationPack: true, v2Handoff: true }));
-      expect(v2HandoffEnabled(undefined, false)).toBe(true);
+      const mounted = new FakeContext();
+      apply(mounted as any, {});
+      expect(mounted.listeners.get("agent/pre-step")).toHaveLength(1);
+      expect(mounted.listeners.get("session/event")).toHaveLength(1);
       expect(v2HandoffEnabled(false, false)).toBe(false);
       expect(v2HandoffEnabled(true, false)).toBe(true);
       const prev = process.env.SOLPI_V2_HANDOFF;
-      process.env.SOLPI_V2_HANDOFF = "1";
+      process.env.SOLPI_V2_HANDOFF = "0";
       try {
-        expect(v2HandoffEnabled(undefined, false)).toBe(true);
+        expect(v2HandoffEnabled(undefined, false)).toBe(false);
       } finally {
         if (prev === undefined) delete process.env.SOLPI_V2_HANDOFF;
         else process.env.SOLPI_V2_HANDOFF = prev;
@@ -371,7 +362,7 @@ describe("SoL-Pi v2 dsh plugin wiring", () => {
     session.onEvent = (s, event) => {
       for (const listener of resumedCtx.listeners.get("session/event") ?? []) listener(s, event);
     };
-    apply(resumedCtx as any, { enabled: true });
+    apply(resumedCtx as any, {});
     await preStep(resumedCtx, resumedAgent, { provider: LUNA.provider, model: LUNA.id });
     await flush(4);
     const prompt = resumedSections[0].text({
@@ -430,7 +421,7 @@ describe("SoL-Pi v2 dsh plugin wiring", () => {
       session.onEvent = (s, event) => {
         for (const listener of ctx.listeners.get("session/event") ?? []) listener(s, event);
       };
-      apply(ctx as any, { enabled: true });
+      apply(ctx as any, {});
       await preStep(ctx, agent, { provider: SOL.provider, model: SOL.id });
       await flush(2);
     }

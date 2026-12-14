@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Action Fusion（动作融合）",
+    "description": "为 edit 与 write 工具增加可选的 then_run 后续校验命令。"
+  }
+}
