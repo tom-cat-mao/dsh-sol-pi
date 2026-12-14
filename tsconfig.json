@@ -8,11 +8,10 @@
     "exactOptionalPropertyTypes": false,
     "declaration": true,
     "outDir": "lib",
-    "rootDir": "src",
     "skipLibCheck": true,
     "allowImportingTsExtensions": false,
     "verbatimModuleSyntax": true,
     "types": ["node"]
   },
-  "include": ["src", "test"]
+  "include": ["src", "tests"]
 }

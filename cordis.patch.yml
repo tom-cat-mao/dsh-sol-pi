@@ -1,0 +1,9 @@
+- insert:
+    - id: sol-pi-action-fusion
+      name: 'dsh-sol-pi/action-fusion'
+    - id: sol-pi-observation-pack
+      name: 'dsh-sol-pi/observation-pack'
+    - id: sol-pi-evidence-preserving-reducer
+      name: 'dsh-sol-pi/evidence-preserving-reducer'
+    - id: sol-pi-online-context-compact
+      name: 'dsh-sol-pi/online-context-compact'
