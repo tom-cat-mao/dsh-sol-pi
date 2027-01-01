@@ -54,6 +54,7 @@ async function setupPlugin(options: {
   model?: { provider: string; model: string };
   shellHandler?: (spec: any) => any;
   withJobs?: boolean;
+  jobsUnavailable?: boolean;
 } = {}) {
   const cwd = await tempDir("sol-pi-v2-by-");
   dirs.push(cwd);
@@ -74,6 +75,9 @@ async function setupPlugin(options: {
     let seq = 0;
     ctx.provide("jobs", {
       start(spec: any) {
+        if (options.jobsUnavailable) {
+          throw Object.assign(new Error("no job controller serves this agent"), { code: "JOB_CONTROLLER_UNAVAILABLE" });
+        }
         const id = `bash-${++seq}`;
         const runHandle = spec.run();
         startedJobs.set(id, { spec, runHandle });
@@ -288,9 +292,9 @@ describe("v2-bash-yield plugin", () => {
     expect(textOf(result.content)).toContain("[exit code: 2]");
   });
 
-  it("yields long command with notice and delivers completion notice once on later tool result", async () => {
+  it("yields long command with notice and delivers completion notice once on later tool result without host job registration", async () => {
     let resolveCmd!: (val: any) => void;
-    const { ctx, agent, cwd, startedJobs, removedJobs } = await setupPlugin({
+    const { ctx, agent, cwd, startedJobs } = await setupPlugin({
       yieldMs: 15,
       withJobs: true,
       shellHandler: () =>
@@ -307,9 +311,9 @@ describe("v2-bash-yield plugin", () => {
     );
     expect(value.kind).toBe("promoted");
     expect(value.cwd).toBe(cwd);
-    expect(value.jobId).toBe("bash-1");
-    expect(textOf(result.content)).toContain("goes on in the background as job 1 (job id: bash-1)");
-    expect(startedJobs.has("bash-1")).toBe(true);
+    expect(value.jobId).toBe("1");
+    expect(textOf(result.content)).toContain("goes on in the background as job 1");
+    expect(startedJobs.size).toBe(0);
 
     // Finish the background command with non-zero exit.
     resolveCmd({
@@ -322,7 +326,6 @@ describe("v2-bash-yield plugin", () => {
       stderr: { text: "err line\n" },
     });
     await tick();
-    expect(removedJobs).toContain("bash-1");
 
     // Nested (parent) tool call must NOT receive the notice.
     const nested = await runTool(
@@ -384,24 +387,49 @@ describe("v2-bash-yield plugin", () => {
     expect(result.isError).toBe(true);
     expect(result.error?.message).toContain("aborted");
     expect(seenSpecSignal?.aborted).toBe(true);
-    expect(killedJobs.length).toBe(1);
-    expect(removedJobs.length).toBe(1);
+    expect(killedJobs.length).toBe(0);
+    expect(removedJobs.length).toBe(0);
 
     // No completion notice should appear on later tool calls.
     const after = await runTool(ctx, "echo_tool", { text: "clean" }, { agent, callId: "c-after" });
     expect(textOf(after.result.content)).toBe("clean");
   });
 
-  it("supports run_in_background both with and without ctx.jobs", async () => {
-    const withJobs = await setupPlugin({ withJobs: true });
+  it("supports run_in_background both with and without ctx.jobs without using the host registry", async () => {
+    const withJobs = await setupPlugin({
+      withJobs: true,
+      jobsUnavailable: true,
+      shellHandler: (spec) =>
+        spec.command === "node server.js"
+          ? new Promise(() => {})
+          : {
+              exitCode: 0,
+              signal: null,
+              timedOut: false,
+              aborted: false,
+              timeoutMs: 500,
+              stdout: { text: "fg\n" },
+              stderr: { text: "" },
+            },
+    });
     const res1 = await runTool(
       withJobs.ctx,
       "bash",
       { description: "Start server", command: "node server.js", run_in_background: true },
       { agent: withJobs.agent, callId: "c-bg-1" },
     );
-    expect(res1.value).toMatchObject({ kind: "background", jobId: "bash-1", cwd: withJobs.cwd });
-    expect(textOf(res1.result.content)).toBe("started background job bash-1");
+    expect(res1.value).toMatchObject({ kind: "background", jobId: "1", cwd: withJobs.cwd });
+    expect(textOf(res1.result.content)).toBe("started background job 1");
+    expect(withJobs.startedJobs.size).toBe(0);
+
+    const fg = await runTool(
+      withJobs.ctx,
+      "bash",
+      { description: "Foreground command", command: "echo fg" },
+      { agent: withJobs.agent, callId: "c-fg-host-jobs" },
+    );
+    expect(fg.value.kind).toBe("foreground");
+    expect(withJobs.startedJobs.size).toBe(0);
 
     let resolveBg!: (val: any) => void;
     const withoutJobs = await setupPlugin({
@@ -434,6 +462,77 @@ describe("v2-bash-yield plugin", () => {
     );
     expect(textOf(follow.result.content)).toContain("[Background job 1 ended");
     expect(textOf(follow.result.content)).toContain("bg-done");
+  });
+
+  it("assigns completion stints from the current model descriptor and releases batch reservations on session step/end", async () => {
+    let resolveCmd!: (val: any) => void;
+    const { ctx, agent, session, startedJobs } = await setupPlugin({
+      yieldMs: 15,
+      withJobs: true,
+      model: { provider: "anthropic", model: "claude-haiku-4-5" },
+      shellHandler: () => new Promise((resolve) => { resolveCmd = resolve; }),
+    });
+    const otherSession = new FakeSession("other-session", process.cwd());
+    const otherAgent = fakeAgent(otherSession);
+    otherAgent.ctx = Object.create(ctx);
+    for (const listener of ctx.listeners.get("agent/created") ?? []) await listener({ agent: otherAgent });
+
+    const service = (ctx.get("solPiV2BashYield") ?? (ctx as any).solPiV2BashYield) as any;
+    const controller = service.jobsFor(agent);
+    const otherController = service.jobsFor(otherAgent);
+    const endBatchSpy = vi.spyOn(controller, "endBatch");
+    const otherEndBatchSpy = vi.spyOn(otherController, "endBatch");
+
+    const spanEvent = session.append("sol-pi/v2-bash-yield" as any, {
+      kind: "applied",
+      mechanism: "momentum-switch",
+      reason: "handoff",
+      strong: { provider: "openai", id: "gpt-6.1-sol" },
+      cheap: { provider: "anthropic", id: "claude-haiku-4-5" },
+    });
+
+    await runTool(ctx, "bash", { description: "Slow", command: "sleep 5" }, { agent, callId: "stint-bash" });
+    resolveCmd({
+      exitCode: 0,
+      signal: null,
+      timedOut: false,
+      aborted: false,
+      timeoutMs: 15,
+      stdout: { text: "done\n" },
+      stderr: { text: "" },
+    });
+    await tick();
+
+    const first = await runTool(ctx, "echo_tool", { text: "first" }, { agent, callId: "stint-carrier-1" });
+    expect(textOf(first.result.content)).toContain("[Background job 1 ended");
+    const endRecords = session.events.filter((e: any) => e.data?.mechanism === "bash-yield-end");
+    expect(endRecords).toHaveLength(1);
+    expect(endRecords[0].data.stint).toBe(String(spanEvent.seq));
+
+    // Carrier was not persisted to the session; same-batch calls are coalesced.
+    const sameBatch = await runTool(ctx, "echo_tool", { text: "second" }, { agent, callId: "stint-carrier-2" });
+    expect(textOf(sameBatch.result.content)).toBe("second");
+
+    const emitSessionEvent = (s: FakeSession, type: string) => {
+      const event = { type, seq: 999, time: Date.now(), data: {} } as any;
+      for (const listener of ctx.listeners.get("session/event") ?? []) listener(s, event);
+    };
+    emitSessionEvent(otherSession, "step/end");
+    expect(otherEndBatchSpy).toHaveBeenCalledTimes(1);
+    expect(endBatchSpy).not.toHaveBeenCalled();
+
+    emitSessionEvent(session, "turn/end");
+    expect(endBatchSpy).not.toHaveBeenCalled();
+
+    emitSessionEvent(session, "step/end");
+    expect(endBatchSpy).toHaveBeenCalledTimes(1);
+    const retried = await runTool(ctx, "echo_tool", { text: "third" }, { agent, callId: "stint-carrier-3" });
+    expect(textOf(retried.result.content)).toContain("[Background job 1 ended");
+
+    for (const listener of ctx.listeners.get("agent/disposed") ?? []) listener({ agent });
+    emitSessionEvent(session, "step/end");
+    expect(endBatchSpy).toHaveBeenCalledTimes(1);
+    expect(startedJobs.size).toBe(0);
   });
 
   it("cleans up active jobs on agent/disposed", async () => {

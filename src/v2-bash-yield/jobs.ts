@@ -206,7 +206,9 @@ function defaultSameModel(a: unknown, b: unknown): boolean {
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
   const left = a as Record<string, unknown>;
   const right = b as Record<string, unknown>;
-  return left.provider === right.provider && left.id === right.id && left.model === right.model;
+  const leftId = left.id ?? left.model;
+  const rightId = right.id ?? right.model;
+  return left.provider === right.provider && leftId != null && leftId === rightId;
 }
 
 function entryId(entry: JobEntry): string | undefined {
