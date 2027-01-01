@@ -34,7 +34,7 @@ dsh --profile web --dump-config
 
 请用 `--dump-config` 确认裸宿主行 `sol-pi-bundle` 和六个 `sol-pi-*` 机制行已出现在配置中。之后如需从该 profile 移除，可执行 `dsh plugin --profile web remove dsh-sol-pi`。使用其他 profile 时，请将所有命令中的 `web` 一并替换。
 
-版本兼容性：`package.json` 声明 `engines.dsh` 为 `>=0.3.0-rc.2 <0.4.0`（Node.js `>=22.19.0`），已验证的支持目标是 DSH `0.3.0-rc.x`（开发与测试基于 `0.3.0-rc.2`）。DSH `0.4.x`——包括 `0.4.0-rc.x` 与 `0.4.1-alpha.x`——**尚未作为支持目标完成验证**，不宣称兼容。DSH `0.4.1` 已知阻断项：`ctx.fs.writeText` 第三参数改为 `FsWriteOptions` 对象，与 Action Fusion 传入的位置参数 `expected?: FsWriteIntent` 不兼容，会导致 Action Fusion 写入失败。
+版本兼容性：`package.json` 声明 `engines.dsh` 为 `>=0.3.0-rc.2 <0.4.0`（Node.js `>=22.19.0`），已验证的支持目标是 DSH `0.3.0-rc.x`（开发与测试基于 `0.3.0-rc.2`）。DSH `0.4.x`——包括 `0.4.0-rc.x` 与 `0.4.1-alpha.x`——**尚未作为支持目标完成验证**，不宣称兼容。DSH `0.4.1` 已知阻断项：`ctx.fs.writeText` 第三参数改为 `FsWriteOptions` 对象，与 Action Fusion 传入的位置参数 `expected?: FsWriteIntent` 不兼容，会导致 Action Fusion `write` 抛出 `FS_INVALID_ARGUMENT`（fail-closed）。
 
 `pnpm build` 编译 Host 端代码并从 `src/client/index.js` 生成预构建浏览器包 `lib/client.js`。Bundle 补丁（[`cordis.patch.yml`](cordis.patch.yml)）在单个 `insert` 列表中包含 **7 行**：
 
@@ -259,7 +259,7 @@ $DSH_HOME/sol-pi/<sessionId>/evidence-preserving-reducer/journal.jsonl
 
 ## 已知限制（不宣称完整 parity）
 
-- **DSH 版本 / 文件系统 API**：声明的 `engines.dsh` 为 `>=0.3.0-rc.2 <0.4.0`，已在 `0.3.0-rc.x` 验证。`0.4.x`（含 `0.4.0-rc.x` 与 `0.4.1-alpha.x`）不是已验证的支持目标；在 DSH `0.4.1` 上 Action Fusion 传入的位置参数 `fs.writeText` `expected` 与 `FsWriteOptions` 不兼容。
+- **DSH 版本 / 文件系统 API**：声明的 `engines.dsh` 为 `>=0.3.0-rc.2 <0.4.0`，已在 `0.3.0-rc.x` 验证。`0.4.x`（含 `0.4.0-rc.x` 与 `0.4.1-alpha.x`）不是已验证的支持目标；在 DSH `0.4.1` 上 Action Fusion 传入的位置参数 `fs.writeText` `expected` 会被 `FsWriteOptions` 校验以 `FS_INVALID_ARGUMENT` 拒绝。
 - **Action Fusion 不支持 exec-host 路由**：替换工具始终使用本地 `ctx.fs` 和本地 `ctx.shell`；非本地 `exec.host` 调用不会像内置 tool-fs 那样经 `ctx.execHosts` 路由。修改前哈希校验也用 Node `fs` 读取本地文件（不覆盖远端执行环境），diff 展示为单块整文件前后对比而非 3 行上下文 diff，沙箱升级报错使用普通 `HarnessError` code，不含 dsh 本地化的 `displayReason` 审批审计文本。
 - **EPR 用 `tools/post-execute` 而非压缩阶段**：EPR 只在 post-execute decision 中替换结果，不是压缩/上下文裁剪钩子。它归档的是模型可见的结果文本（含 dsh 截断提示，而非完整 spill 文件），不把归约元数据写回工具结果 `meta`（元数据只存在回执/journal 中），并依赖本地 AbortSignal 超时（dsh `GenerateOptions` 没有 `timeoutMs`/`cacheRetention` 字段）。已列出 provider 下未列出的模型 id 会表现为 provider 流式错误并 fail-open 回退原文。
 - **hand-off 切换晚一步**：`agent/pre-step` 收到的是进入本步前已捕获的模型选择，因此在某步中发起的切换（或上一条 assistant 消息后由 `switchAtTurnEnd` 发起的切换）要到后续步骤才生效，而不是当前请求。
