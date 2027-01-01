@@ -47,13 +47,17 @@ describe("dsh display metadata", () => {
       name: string;
       icon?: string;
       files?: string[];
+      description?: string;
       dsh?: { bundle?: { patch?: string } };
     }>(manifestPath);
 
     expect(pkg.name).toBe("dsh-sol-pi");
     expect(pkg.icon).toBe("./assets/icon.svg");
     expect(pkg.dsh?.bundle?.patch).toBe("./cordis.patch.yml");
-    expect(pkg.files).toEqual(expect.arrayContaining(["locale", "assets", "README.md", "README.zh.md"]));
+    expect(pkg.files).toEqual(expect.arrayContaining(["locale", "assets", "docs", "README.md", "README.zh.md"]));
+    expect(pkg.description).toContain("Action Fusion");
+    expect(pkg.description).toContain("Hand-off");
+    expect(pkg.description).toContain("Bash Yield");
 
     const patchText = readFileSync(resolve(ROOT, "cordis.patch.yml"), "utf8");
     for (const subpath of ROW_SUBPATHS) {
