@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SoL-Pi v2 Bash Yield",
+    "description": "Yield long-running bash commands to background jobs and deliver completion notices later."
+  }
+}

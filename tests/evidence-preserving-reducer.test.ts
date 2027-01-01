@@ -96,7 +96,7 @@ async function setup(receiptFactory: (input: string) => unknown, llmOptions?: Pa
   ctx.provide("tools", ctx.tools);
   const session = new FakeSession("reducer-session", join(home, "work"));
   const agent = fakeAgent(session);
-  apply(ctx as any, { enabled: true });
+  apply(ctx as any, {});
   return { ctx, llm, session, agent };
 }
 
@@ -301,12 +301,12 @@ describe("Evidence-Preserving Reducer", () => {
     expect(journal).toContain('"reason":"reducer-model-unavailable"');
   });
 
-  it("uses configured reducer provider/model and does nothing when disabled", async () => {
+  it("uses configured reducer provider/model and ignores legacy SoL-Pi JSON flags", async () => {
     await writeFile(join(home, "sol-pi.json"), JSON.stringify({
       version: 1,
-      evidencePreservingReducer: true,
-      evidencePreservingReducerProvider: "custom-provider",
-      evidencePreservingReducerModel: "custom-model",
+      evidencePreservingReducer: false,
+      evidencePreservingReducerProvider: "file-provider",
+      evidencePreservingReducerModel: "file-model",
     }));
     const signal = "ERROR custom failure";
     const body = `${signal}\n${"diagnostic output\n".repeat(400)}`;
@@ -320,17 +320,12 @@ describe("Evidence-Preserving Reducer", () => {
     const ctx = new FakeContext();
     ctx.provide("llm", llm.service);
     ctx.provide("tools", ctx.tools);
-    apply(ctx as any, {});
+    apply(ctx as any, { reducerProvider: "custom-provider", reducerModel: "custom-model" });
     const session = new FakeSession("custom-session", join(home, "work"));
     const agent = fakeAgent(session);
     const result = { isError: true, content: [{ type: "text", text: body }] };
     const decision = await runPostExecute(ctx, bashExec(agent), result);
     expect(decision.kind).toBe("accept");
     expect(llm.calls[0]!.options).toMatchObject({ provider: "custom-provider", model: "custom-model" });
-
-    await rm(join(home, "sol-pi.json"));
-    const disabledCtx = new FakeContext();
-    apply(disabledCtx as any, { enabled: false });
-    expect(disabledCtx.listeners.get("tools/post-execute")).toBeUndefined();
   });
 });

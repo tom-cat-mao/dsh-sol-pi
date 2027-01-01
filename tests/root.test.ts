@@ -35,11 +35,12 @@ function context(cwd: string): FakeContext {
 }
 
 describe("dsh-sol-pi root plugin", () => {
-  it("composes all four mechanisms from one config and from sol-pi config flags", async () => {
+  it("composes all four v1 mechanisms from a parsed SoL-Pi config", async () => {
     const cwd = await tempDir("sol-pi-root-cwd-");
     dirs.push(cwd);
     const ctx = context(cwd);
-    apply(ctx as any, {
+    registerConfiguredFeatures(ctx as any, {
+      ...DEFAULT_CONFIG,
       actionFusion: true,
       observationPack: true,
       evidencePreservingReducer: true,
@@ -51,14 +52,50 @@ describe("dsh-sol-pi root plugin", () => {
     expect(ctx.sessions.projections).toHaveLength(1);
   });
 
+  it("composes all six mechanisms, including opt-in v2 hand-off and bash-yield", async () => {
+    const cwd = await tempDir("sol-pi-root-cwd-");
+    dirs.push(cwd);
+    const ctx = context(cwd);
+    registerConfiguredFeatures(ctx as any, {
+      ...DEFAULT_CONFIG,
+      actionFusion: true,
+      observationPack: true,
+      evidencePreservingReducer: true,
+      onlineContextCompact: true,
+      v2Handoff: true,
+      v2BashYield: true,
+    });
+    expect(ctx.tools.registered.map((tool) => tool.name)).toEqual([
+      "write",
+      "edit",
+      "obs_recall",
+      "update_plan",
+      "bash",
+    ]);
+    expect(ctx.listeners.get("session/event")).toHaveLength(1);
+    expect(ctx.listeners.get("tools/post-execute")?.length ?? 0).toBeGreaterThanOrEqual(3);
+  });
+
   it("registers nothing when all flags default off", async () => {
     const cwd = await tempDir("sol-pi-root-cwd-");
     dirs.push(cwd);
     const ctx = context(cwd);
-    apply(ctx as any, {});
+    registerConfiguredFeatures(ctx as any, DEFAULT_CONFIG);
     expect(ctx.tools.registered).toEqual([]);
     expect(ctx.listeners.get("agent/pre-step")).toBeUndefined();
     expect(ctx.listeners.get("tools/post-execute")).toBeUndefined();
+    expect(ctx.sessions.projections).toEqual([]);
+  });
+
+  it("keeps the bare bundle host row inert while mechanisms are owned by subpath rows", async () => {
+    const cwd = await tempDir("sol-pi-root-cwd-");
+    dirs.push(cwd);
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(process.env.DSH_HOME!, "sol-pi.json"), JSON.stringify({ version: 1, observationPack: true }));
+    const ctx = context(cwd);
+    apply(ctx as any, {});
+    expect(ctx.tools.registered).toEqual([]);
+    expect(ctx.listeners.size).toBe(0);
     expect(ctx.sessions.projections).toEqual([]);
   });
 
@@ -67,16 +104,6 @@ describe("dsh-sol-pi root plugin", () => {
     dirs.push(cwd);
     const ctx = context(cwd);
     registerConfiguredFeatures(ctx as any, { ...DEFAULT_CONFIG, observationPack: true });
-    expect(ctx.tools.registered.map((tool) => tool.name)).toEqual(["obs_recall"]);
-  });
-
-  it("lets sol-pi.json enable features when row config omits them", async () => {
-    const cwd = await tempDir("sol-pi-root-cwd-");
-    dirs.push(cwd);
-    const { writeFileSync } = await import("node:fs");
-    writeFileSync(join(process.env.DSH_HOME!, "sol-pi.json"), JSON.stringify({ version: 1, observationPack: true }));
-    const ctx = context(cwd);
-    apply(ctx as any, {});
     expect(ctx.tools.registered.map((tool) => tool.name)).toEqual(["obs_recall"]);
   });
 });

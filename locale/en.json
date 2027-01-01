@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "SoL-Pi Efficiency Suite",
+    "description": "Six modular efficiency mechanisms for DeepSeek Harness: Action Fusion, Observation Pack, Evidence-Preserving Reducer, Online Context Compact, v2 Hand-off, and v2 Bash Yield.",
+    "detail": "README.md"
+  }
+}

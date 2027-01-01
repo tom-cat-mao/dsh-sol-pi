@@ -324,7 +324,7 @@ describe("Online Context Compact plugin integration", () => {
     };
     ctx.provide("compaction", compaction);
     ctx.provide("tools", ctx.tools);
-    apply(ctx as any, { enabled: true, keepRecentTokens: 1, cacheWriteReadRatio: 0 });
+    apply(ctx as any, { keepRecentTokens: 1, cacheWriteReadRatio: 0 });
     const session = new FakeSession("occ-session", join(home, "work"));
     session.appendMessage("user", [{ type: "text", text: "u".repeat(8_000) }], "user-1");
     session.appendMessage("assistant", [{ type: "text", text: "a".repeat(8_000) }], "assistant-1");
@@ -387,7 +387,7 @@ describe("Online Context Compact plugin integration", () => {
     });
   });
 
-  it("does not compact when the boundary tool result failed and does nothing when disabled", async () => {
+  it("does not compact when the boundary tool result failed", async () => {
     const { ctx, compactionCalls, session, agent } = setup();
     await runTool(ctx, "update_plan", {
       steps: [{ id: "build", goal: "build it", status: "in_progress" }],
@@ -403,16 +403,11 @@ describe("Online Context Compact plugin integration", () => {
       async () => ({ kind: "enter", messages: [] }),
     );
     expect(compactionCalls).toHaveLength(0);
-
-    const disabled = new FakeContext();
-    apply(disabled as any, { enabled: false });
-    expect(disabled.tools.registered).toEqual([]);
-    expect(disabled.listeners.get("agent/pre-step")).toBeUndefined();
   });
 
-  it("enables through sol-pi.json and handles missing compaction service gracefully", async () => {
+  it("mounts regardless of legacy sol-pi.json flags and handles missing compaction service gracefully", async () => {
     const { writeFile } = await import("node:fs/promises");
-    await writeFile(join(home, "sol-pi.json"), JSON.stringify({ version: 1, onlineContextCompact: true }));
+    await writeFile(join(home, "sol-pi.json"), JSON.stringify({ version: 1, onlineContextCompact: false }));
     const ctx = new FakeContext();
     apply(ctx as any, {});
     expect(ctx.tools.registered.map((tool) => tool.name)).toEqual(["update_plan"]);

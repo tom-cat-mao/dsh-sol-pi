@@ -63,7 +63,7 @@ function addToolResult(session: FakeSession, body: string, toolCallId = "call-1"
 describe("Observation Pack", () => {
   it("archives large pure-text results, sends them full twice, then appends one durable projection", async () => {
     const ctx = new FakeContext();
-    apply(ctx as any, { enabled: true });
+    apply(ctx as any, {});
     const session = buildSession(ctx.sessions.projections);
     session.appendMessage("user", [{ type: "text", text: "go" }], "user-1");
     session.appendMessage("assistant", [{ type: "text", text: "calling bash" }], "assistant-1");
@@ -112,7 +112,7 @@ describe("Observation Pack", () => {
 
   it("fails open when an existing content-addressed object has a hash mismatch", async () => {
     const ctx = new FakeContext();
-    apply(ctx as any, { enabled: true });
+    apply(ctx as any, {});
     const session = buildSession(ctx.sessions.projections);
     const body = `head\n${"x".repeat(THRESHOLD_BYTES + 100)}`;
     const observation = createObservation({ toolName: "bash", toolCallId: "call-1", text: body }, runtimeRoot(session.id, home))!;
@@ -133,7 +133,7 @@ describe("Observation Pack", () => {
 
   it("recalls exact bytes through paged obs_recall with header and ledger", async () => {
     const ctx = new FakeContext();
-    apply(ctx as any, { enabled: true });
+    apply(ctx as any, {});
     const session = buildSession(ctx.sessions.projections);
     const body = `utf8: luna ☾\n${"0123456789abcdef\n".repeat(1_200)}final line`;
     const observation = createObservation({ toolName: "bash", toolCallId: "call-1", text: body }, runtimeRoot(session.id, home))!;
@@ -169,7 +169,7 @@ describe("Observation Pack", () => {
 
   it("rejects unknown ids and invalid offsets in obs_recall", async () => {
     const ctx = new FakeContext();
-    apply(ctx as any, { enabled: true });
+    apply(ctx as any, {});
     const session = buildSession(ctx.sessions.projections);
     const agent = fakeAgent(session);
     const unknown = await runTool(ctx, "obs_recall", { id: "obs_000000000000000000000000", offset: 0 }, { agent });
@@ -179,20 +179,29 @@ describe("Observation Pack", () => {
     expect(invalid.result.isError).toBe(true);
   });
 
-  it("does nothing when disabled", () => {
-    const ctx = new FakeContext();
-    apply(ctx as any, { enabled: false });
-    expect(ctx.tools.registered).toEqual([]);
-    expect(ctx.sessions.projections).toEqual([]);
-    expect(ctx.listeners.get("agent/pre-step")).toBeUndefined();
-  });
-
-  it("enables through $DSH_HOME/sol-pi.json", async () => {
-    await writeFile(join(home, "sol-pi.json"), JSON.stringify({ version: 1, observationPack: true }));
+  it("mounts whenever the row is active and ignores legacy SoL-Pi JSON feature flags", async () => {
+    await writeFile(join(home, "sol-pi.json"), JSON.stringify({ version: 1, observationPack: false }));
     const ctx = new FakeContext();
     apply(ctx as any, {});
     expect(ctx.tools.registered.map((tool) => tool.name)).toEqual(["obs_recall"]);
     expect(ctx.sessions.projections).toHaveLength(1);
+    expect(ctx.listeners.get("agent/pre-step")).toHaveLength(1);
+  });
+
+  it("uses configured thresholdBytes and fullSends values", async () => {
+    const ctx = new FakeContext();
+    apply(ctx as any, { thresholdBytes: 100, fullSends: 1 });
+    const session = buildSession(ctx.sessions.projections);
+    session.appendMessage("user", [{ type: "text", text: "go" }], "user-1");
+    const body = `head line\n${"middle line\n".repeat(20)}tail line\n`;
+    const resultSeq = addToolResult(session, body);
+    session.appendMessage("assistant", [{ type: "text", text: "one" }], "assistant-1");
+    const agent = fakeAgent(session);
+    const signal = new AbortController().signal;
+    await ctx.waterfall("agent/pre-step", { agent, signal }, async () => ({ kind: "enter", messages: [] }));
+    const events = session.events.filter((event: any) => event.type === "sol-pi/observation-pack");
+    expect(events).toHaveLength(1);
+    expect(events[0].data.targets[0]).toMatchObject({ seq: resultSeq, fullSends: 1 });
   });
 
   it("replaces exact placeholder by seq during pure projection replay", () => {

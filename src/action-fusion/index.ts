@@ -1,4 +1,4 @@
-import type { Context } from "@deepseek-ai/cordis";
+import type { Context, Volatile } from "@deepseek-ai/cordis";
 import type { ContentBlock } from "@deepseek-ai/dsh-llm";
 import type { FsEditRequest, FsTarget, FsWriteIntent } from "@deepseek-ai/dsh-fs";
 import {
@@ -13,7 +13,7 @@ import {
   type ToolRunContext,
 } from "@deepseek-ai/dsh-tools";
 import z from "@deepseek-ai/schemastery";
-import { defaultAgentDir, loadSolPiConfig } from "../config.js";
+import { configValue, type ConfigSlot } from "../volatile.js";
 import { resolveToolPath } from "./file-queue.js";
 import {
   escalationModes,
@@ -35,13 +35,17 @@ export const name = "sol-pi-action-fusion";
 export const inject = ["agents", "tools", "fs", "systemPrompt", "workingDirectory"];
 
 export interface Config {
-  enabled?: boolean;
-  projectConfig?: boolean;
+  thenRunDefaultTimeoutSeconds: number;
 }
 
-export const Config: z<Config> = z.object({
-  enabled: z.boolean(),
-  projectConfig: z.boolean().default(false),
+export interface PluginConfig {
+  thenRunDefaultTimeoutSeconds: Volatile<Config["thenRunDefaultTimeoutSeconds"]>;
+}
+
+export const Config: z<Partial<Config>, PluginConfig> = z.object({
+  thenRunDefaultTimeoutSeconds: z.number().step(1).min(0).max(3600).default(0)
+    .description("Default timeout in seconds for then_run when omitted; 0 leaves no default timeout.")
+    .volatile(),
 });
 
 const EDIT_THEN_RUN_DESCRIPTION =
@@ -137,8 +141,7 @@ async function sessionCwd(ctx: Context, exec: ToolExecution): Promise<string | u
   return exec.agent.session.header.cwd;
 }
 
-function thenRunInput(args: Record<string, unknown>, enabled: boolean): ThenRunInput | undefined {
-  if (!enabled) return undefined;
+function thenRunInput(args: Record<string, unknown>, defaultTimeoutSeconds: number): ThenRunInput | undefined {
   const raw = args.then_run;
   if (raw === undefined) return undefined;
   const record = recordFrom(raw);
@@ -148,16 +151,15 @@ function thenRunInput(args: Record<string, unknown>, enabled: boolean): ThenRunI
   if (record.timeout !== undefined && typeof record.timeout !== "number") {
     throw new ToolArgsError(["then_run.timeout must be a number"]);
   }
+  const timeout = record.timeout ?? (defaultTimeoutSeconds > 0 ? defaultTimeoutSeconds : undefined);
   return {
     command: record.command,
-    ...(record.timeout === undefined ? {} : { timeout: record.timeout }),
+    ...(timeout === undefined ? {} : { timeout }),
   };
 }
 
-export function apply(ctx: Context, config: Config = {}): void {
-  const fileConfig = loadSolPiConfig(process.cwd(), defaultAgentDir(), config.projectConfig === true);
-  const enabled = config.enabled ?? fileConfig.actionFusion;
-  if (!enabled) return;
+export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {}): void {
+  const defaultTimeoutSeconds = (): number => configValue(config.thenRunDefaultTimeoutSeconds as ConfigSlot<number>, 0);
   const records = new WeakMap<ToolExecution, ThenRunRecord>();
 
   const createTools = (serviceCtx: Context): { writeTool: ToolDefinition; editTool: ToolDefinition } => {
@@ -193,9 +195,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         };
     const parameters: ParameterSchemaSpec = { ...base };
     Object.assign(parameters, sandboxSchemaFields(ctx));
-    if (enabled) {
-      parameters.then_run = thenRunSchema(kind === "write" ? WRITE_THEN_RUN_DESCRIPTION : EDIT_THEN_RUN_DESCRIPTION);
-    }
+    parameters.then_run = thenRunSchema(kind === "write" ? WRITE_THEN_RUN_DESCRIPTION : EDIT_THEN_RUN_DESCRIPTION);
     return parameters;
   };
 
@@ -229,7 +229,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     host: "bound",
     async execute(args, exec) {
       const rawPath = recordFrom(args).file_path;
-      const thenRun = thenRunInput(args as Record<string, unknown>, enabled);
+      const thenRun = thenRunInput(args as Record<string, unknown>, defaultTimeoutSeconds());
       const cwd = await sessionCwd(ctx, exec);
       const outcome = await runFusedMutation({
         toolCallId: exec.callId,
@@ -323,7 +323,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     host: "bound",
     async execute(args, exec) {
       const rawPath = recordFrom(args).file_path;
-      const thenRun = thenRunInput(args as Record<string, unknown>, enabled);
+      const thenRun = thenRunInput(args as Record<string, unknown>, defaultTimeoutSeconds());
       const cwd = await sessionCwd(ctx, exec);
       const outcome = await runFusedMutation({
         toolCallId: exec.callId,

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Observation Pack（观测归档）",
+    "description": "将大型纯文本工具输出归档为稳定句柄，并通过 obs_recall 分页按需取回。"
+  }
+}

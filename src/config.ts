@@ -17,6 +17,8 @@ export interface SolPiConfig {
   readonly evidencePreservingReducerModel: string;
   readonly evidencePreservingReducerProvider: string;
   readonly onlineContextCompact: boolean;
+  readonly v2Handoff: boolean;
+  readonly v2BashYield: boolean;
   readonly cacheWriteReadRatio: number;
 }
 
@@ -28,6 +30,8 @@ export const DEFAULT_CONFIG: SolPiConfig = Object.freeze({
   evidencePreservingReducerModel: DEFAULT_REDUCER_MODEL,
   evidencePreservingReducerProvider: DEFAULT_REDUCER_PROVIDER,
   onlineContextCompact: false,
+  v2Handoff: false,
+  v2BashYield: false,
   cacheWriteReadRatio: DEFAULT_CACHE_WRITE_READ_RATIO,
 });
 
@@ -36,6 +40,8 @@ const FEATURE_KEYS = [
   "observationPack",
   "evidencePreservingReducer",
   "onlineContextCompact",
+  "v2Handoff",
+  "v2BashYield",
 ] as const;
 const STRING_KEYS = ["evidencePreservingReducerModel", "evidencePreservingReducerProvider"] as const;
 const CONFIG_KEYS = new Set<string>(["version", ...FEATURE_KEYS, ...STRING_KEYS, "cacheWriteReadRatio"]);

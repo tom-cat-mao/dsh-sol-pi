@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SoL-Pi v2 Bash Yield（长命令让出）",
+    "description": "将耗时较长的 bash 命令转入后台任务并在后续工具结果中回传完成通知。"
+  }
+}

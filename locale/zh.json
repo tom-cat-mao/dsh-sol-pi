@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "SoL-Pi 效率套件",
+    "description": "面向 DeepSeek Harness 的六项模块化效率机制：Action Fusion、Observation Pack、Evidence-Preserving Reducer、Online Context Compact、v2 Hand-off 与 v2 Bash Yield。",
+    "detail": "README.zh.md"
+  }
+}

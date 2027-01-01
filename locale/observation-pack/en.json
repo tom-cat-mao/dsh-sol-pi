@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Observation Pack",
+    "description": "Archive large text tool outputs into content-addressed handles with paged obs_recall."
+  }
+}

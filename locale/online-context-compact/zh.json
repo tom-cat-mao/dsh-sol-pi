@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Online Context Compact（在线上下文压缩）",
+    "description": "在上下文窗口压力或缓存收益满足条件时自动压缩已完成计划步骤。"
+  }
+}
