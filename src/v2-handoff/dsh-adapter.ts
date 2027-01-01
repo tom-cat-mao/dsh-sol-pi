@@ -190,6 +190,17 @@ function stripUndefined<T extends Record<string, unknown>>(value: T): Partial<T>
   ) as Partial<T>;
 }
 
+function toolResultIsError(data: any): boolean {
+  const msg = data?.message;
+  if (msg?.isError === true) return true;
+  const value = data?.value ?? msg?.value ?? data;
+  if (value?.timedOut === true || value?.aborted === true) return true;
+  const exitCode = value?.exitCode;
+  if (exitCode === undefined || exitCode === null || exitCode === "") return false;
+  const code = Number(exitCode);
+  return Number.isFinite(code) && code !== 0;
+}
+
 function toolCallArguments(raw: unknown): unknown {
   if (typeof raw !== "string") return raw ?? {};
   try {
@@ -303,7 +314,7 @@ export function piEntriesFromSession(session: Session): any[] {
             toolName: toolNames.get(callId) ?? "tool",
             timestamp: event.time,
             content: piContentFromDsh(msg.content ?? []),
-            isError: msg.isError === true,
+            isError: toolResultIsError(event.data),
           },
         });
         break;
@@ -463,7 +474,7 @@ function piEntriesFromEvent(event: SessionEvent, toolNames: Map<string, string>)
         toolName: toolNames.get(callId) ?? "tool",
         timestamp: event.time,
         content: piContentFromDsh(msg.content ?? []),
-        isError: msg.isError === true,
+        isError: toolResultIsError(event.data),
       };
     }
     case "developer/message": {

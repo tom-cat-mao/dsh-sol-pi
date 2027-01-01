@@ -4,7 +4,16 @@
  * The dsh adapter uses ctx.llm.stream(); the Pi-shaped modelRegistry.complete path is
  * retained for parity tests and non-dsh hosts.
  */
+import type { GenerateOptions, LlmRequestPurpose } from "@deepseek-ai/dsh-llm/types";
 import { CACHE_TTL_MS } from "./policy.js";
+
+declare module "@deepseek-ai/dsh-llm/types" {
+  interface LlmRequestPurposeMap {
+    "sol-pi-judge": true;
+    "sol-pi-summary": true;
+    "sol-pi-note": true;
+  }
+}
 
 export interface CostLike {
   input?: number;
@@ -133,6 +142,7 @@ export interface CheapCallArgs {
   images?: any[];
   signal?: AbortSignal;
   maxTokens?: number;
+  purpose?: LlmRequestPurpose;
 }
 
 export interface CheapCallResult {
@@ -193,6 +203,7 @@ async function callOnce(
     images = [],
     signal,
     maxTokens = 16000,
+    purpose,
   }: CheapCallArgs & { signal: AbortSignal },
 ): Promise<Omit<CheapCallResult, "latencyMs">> {
   try {
@@ -236,13 +247,14 @@ async function callOnce(
     for (const img of images) {
       if (img && typeof img === "object" && (img.attachment || img.data)) content.push(img);
     }
-    const options: any = {
+    const options: GenerateOptions = {
       provider: model.provider,
       model: model.id,
       system,
       messages: [{ role: "user", content }],
       maxTokens,
       signal,
+      ...(purpose === undefined ? {} : { purpose }),
     };
     let stop: "stop" | "error" | "aborted" | "length" = "stop";
     let errorMessage = "";
@@ -250,11 +262,14 @@ async function callOnce(
     let output = 0;
     let cacheRead = 0;
     let cacheWrite = 0;
-    const text: string[] = [];
+    const blocks = new Map<number, string>();
+    const deltas = new Map<number, string>();
     for await (const chunk of llm.stream(options)) {
-      if (chunk.type === "text-delta") text.push(chunk.text);
-      else if (chunk.type === "block-end") {
-        if (chunk.block?.type === "text") text.push(chunk.block.text);
+      if (chunk.type === "text-delta") {
+        const index = chunk.index ?? 0;
+        deltas.set(index, (deltas.get(index) ?? "") + chunk.text);
+      } else if (chunk.type === "block-end") {
+        if (chunk.block?.type === "text") blocks.set(chunk.index ?? 0, chunk.block.text);
       } else if (chunk.type === "usage") {
         input = chunk.usage.inputTokens ?? chunk.usage.input ?? 0;
         output = chunk.usage.outputTokens ?? chunk.usage.output ?? 0;
@@ -272,7 +287,12 @@ async function callOnce(
         }
       }
     }
-    const joined = text.join("").trim();
+    const indices = new Set([...blocks.keys(), ...deltas.keys()]);
+    const joined = [...indices]
+      .sort((a, b) => a - b)
+      .map((index) => blocks.get(index) ?? deltas.get(index) ?? "")
+      .join("")
+      .trim();
     const usage = { input, output, cacheRead, cacheWrite };
     if (stop !== "stop" || !joined) {
       return {

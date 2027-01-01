@@ -74,7 +74,7 @@ class TestSession extends FakeSession {
 }
 
 interface FakeLlm {
-  calls: { provider: string; model: string; system?: string; messages: any[]; maxTokens?: number }[];
+  calls: { provider: string; model: string; system?: string; messages: any[]; maxTokens?: number; purpose?: string }[];
   listProviders(): { id: string }[];
   listModels(provider: string): Promise<any[]>;
   resolveModelInfo(provider: string, model: string): Promise<any>;
@@ -102,7 +102,7 @@ function fakeLlm(handler?: (options: any) => string): FakeLlm {
       return { provider, id: model, name: model, context: { contextWindow: m?.contextWindow ?? 128000 }, inputModalities: m?.input };
     },
     async *stream(options: any) {
-      calls.push({ provider: options.provider, model: options.model, system: options.system, messages: options.messages, maxTokens: options.maxTokens });
+      calls.push({ provider: options.provider, model: options.model, system: options.system, messages: options.messages, maxTokens: options.maxTokens, purpose: options.purpose });
       const text =
         handler?.(options) ??
         (options.system === JUDGE_INSTRUCTIONS
@@ -114,7 +114,9 @@ function fakeLlm(handler?: (options: any) => string): FakeLlm {
               : options.system === SUMMARY_SYSTEM || options.system === SUMMARY_ONLY_SYSTEM
                 ? "DECISION: CUT\n<summary>Compacted.</summary>"
                 : "OK");
-      yield { type: "text-delta", index: 0, text };
+      yield { type: "text-delta", index: 0, text: text.slice(0, Math.ceil(text.length / 2)) };
+      yield { type: "text-delta", index: 0, text: text.slice(Math.ceil(text.length / 2)) };
+      yield { type: "block-end", index: 0, block: { type: "text", text } };
       yield { type: "usage", usage: { inputTokens: 10, outputTokens: 5 } };
       yield { type: "finish", reason: { kind: "stop" } };
     },
@@ -147,7 +149,7 @@ function makeAgent(session: TestSession, initial: any) {
   return agent;
 }
 
-function setup(opts: { model?: any; handler?: (options: any) => string } = {}) {
+function setup(opts: { model?: any; handler?: (options: any) => string; config?: Record<string, unknown>; bashYieldService?: any; compaction?: any } = {}) {
   const model = opts.model ?? SOL;
   const ctx = new FakeContext();
   const llm = fakeLlm(opts.handler);
@@ -161,13 +163,15 @@ function setup(opts: { model?: any; handler?: (options: any) => string } = {}) {
     getSectionOrder: () => 450,
   };
   ctx.provide("systemPrompt", systemPrompt);
+  if (opts.bashYieldService) ctx.provide("solPiV2BashYield", opts.bashYieldService);
+  if (opts.compaction) ctx.provide("compaction", opts.compaction);
   const session = new TestSession("v2-session", "/work");
   const agent = makeAgent(session, model);
   ctx.provide("agents", { list: () => [agent] });
   session.onEvent = (s, event) => {
     for (const listener of ctx.listeners.get("session/event") ?? []) listener(s, event);
   };
-  apply(ctx as any, {});
+  apply(ctx as any, opts.config ?? {});
   const selectListener = ctx.listeners.get("model/selection") ?? [];
   void selectListener;
   return { ctx, llm, session, agent, sections, model };
@@ -281,7 +285,7 @@ describe("SoL-Pi v2 dsh plugin wiring", () => {
   });
 
   it("hands off after ten judged calls, injects the cheap prompt, and returns with a durable note", async () => {
-    const { ctx, session, agent, sections } = setup({
+    const { ctx, llm, session, agent, sections } = setup({
       handler: (options) => {
         if (options.system === JUDGE_INSTRUCTIONS) return '{"handoff": true, "phase": "tests", "reason": "routine"}';
         if (options.system === RETURN_INSTRUCTIONS) return '{"handback": true, "phase": "stuck", "reason": "done"}';
@@ -299,6 +303,7 @@ describe("SoL-Pi v2 dsh plugin wiring", () => {
     }
     await flush(8);
     expect(agent.selections.some((s: any) => s.provider === LUNA.provider && s.model === LUNA.id)).toBe(true);
+    expect(llm.calls.find((c) => c.system === JUDGE_INSTRUCTIONS)?.purpose).toBe("sol-pi-judge");
     expect(
       sections[0].text({ session, modelSelection: { provider: LUNA.provider, model: LUNA.id } }),
     ).toContain("You have taken over this session");
@@ -327,6 +332,84 @@ describe("SoL-Pi v2 dsh plugin wiring", () => {
       (e: any) => e.data?.mechanism === "handback-note",
     );
     expect(applied.length).toBeGreaterThan(0);
+    expect(llm.calls.find((c) => c.system === HANDBACK_NOTE_SYSTEM)?.purpose).toBe("sol-pi-note");
+  });
+
+  it("leaves priced compaction off by default and runs it only when pricedCompaction is enabled", async () => {
+    const seedHeavy = (session: TestSession) => {
+      appendUser(session, "Optimize this pipeline.");
+      for (let i = 0; i < 30; i++) {
+        const id = `heavy-${i}`;
+        session.append("assistant/message", {
+          turn: 1,
+          step: i + 1,
+          message: {
+            id: `ha-${i}`,
+            role: "assistant",
+            content: [{ type: "text", text: "analysis ".repeat(450) }, { type: "tool-call", id, name: "bash", arguments: `{"command":"pnpm test ${i}"}` }],
+            source: { kind: "model", provider: OPUS.provider, model: OPUS.id },
+          },
+          stream: [],
+          usage: { inputTokens: 0, cacheReadTokens: 50_000 + i * 4_000, cacheWriteTokens: 0, outputTokens: 500 },
+        });
+        session.append("tool/result", {
+          turn: 1,
+          step: i + 1,
+          message: { id: `tr-${i}`, role: "tool", content: [{ type: "text", text: "result ".repeat(1200) }], source: { kind: "tool", callId: id }, toolCallId: id, isError: false },
+        });
+      }
+    };
+    const off = setup({ model: OPUS });
+    seedHeavy(off.session);
+    await preStep(off.ctx, off.agent, { provider: OPUS.provider, model: OPUS.id });
+    expect(sessionEvents(off.session, "compaction/start")).toHaveLength(0);
+    expect(off.llm.calls.some((c) => c.system === SUMMARY_SYSTEM)).toBe(false);
+
+    const on = setup({ model: OPUS, config: { pricedCompaction: true } });
+    seedHeavy(on.session);
+    await preStep(on.ctx, on.agent, { provider: OPUS.provider, model: OPUS.id });
+    expect(on.llm.calls.some((c) => c.system === SUMMARY_SYSTEM && c.purpose === "sol-pi-summary")).toBe(true);
+    expect(sessionEvents(on.session, "compaction/start")).toHaveLength(1);
+    expect(sessionEvents(on.session, "compaction/end")).toHaveLength(1);
+  });
+
+  it("generates and applies hand-back notes without marking job deliveries handed over", async () => {
+    let handOverCalls = 0;
+    const countingHandOver = () => { handOverCalls++; };
+    const jobs = {
+      deliveries: () => [{ job: 1, launch: "l1", toolCallId: "bg-carrier", stint: "", text: "job output" }],
+      outstanding: () => [],
+      handOver: countingHandOver,
+    };
+    const bashYieldService = { enabled: true as const, jobsFor: () => jobs };
+    const { ctx, session, agent } = setup({ bashYieldService });
+    const switchEvent = session.append(V2_EVENT as any, {
+      version: "sol-pi-v2",
+      kind: "applied",
+      mechanism: "momentum-switch",
+      reason: "handoff",
+      to: `${LUNA.provider}/${LUNA.id}`,
+      strong: SOL,
+      cheap: LUNA,
+    });
+    jobs.deliveries = () => [{ job: 1, launch: "l1", toolCallId: "bg-carrier", stint: String(switchEvent.seq), text: "job output" }];
+    appendAssistant(session, LUNA, "cheap work", { tool: { id: "c9", name: "bash", arguments: "{}" } });
+    appendToolResult(session, "c9", "cheap out");
+    session.append(V2_EVENT as any, {
+      version: "sol-pi-v2",
+      kind: "applied",
+      mechanism: "momentum-switch",
+      reason: "handback",
+      to: `${SOL.provider}/${SOL.id}`,
+      strong: LUNA,
+      cheap: SOL,
+    });
+    session.append("model/selection", { provider: SOL.provider, model: SOL.id });
+    await preStep(ctx, agent, { provider: SOL.provider, model: SOL.id });
+    await flush(4);
+    expect(sessionEvents(session, V2_EVENT).some((e: any) => e.data?.mechanism === "handback-note")).toBe(true);
+    expect(sessionEvents(session, V2_EVENT).some((e: any) => e.data?.mechanism === "handback-note-applied")).toBe(true);
+    expect(handOverCalls).toBe(0);
   });
 
   it("records images as durable measured work and appends the quality rule to the cheap prompt", async () => {

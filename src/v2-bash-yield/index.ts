@@ -123,18 +123,6 @@ interface ShellEnvService {
   collect(exec: ToolExecution): Record<string, string> | undefined;
 }
 
-interface JobRegistryLike {
-  start(spec: {
-    kind: string;
-    label: string;
-    owner?: unknown;
-    toolCall?: { callId: unknown; rootCallId: unknown };
-    run: () => { done: Promise<unknown>; cancel?: (reason: string) => void };
-  }): string;
-  kill?(id: string, owner: unknown, reason: string): void;
-  remove?(id: string, owner: unknown): void;
-}
-
 interface AgentLike {
   readonly id?: unknown;
   readonly ctx?: Context;
@@ -164,6 +152,23 @@ function getService<T>(ctx: Context, key: string): T | undefined {
 
 function toolAborted(): HarnessError {
   return new HarnessError("Tool execution aborted", TOOL_ABORTED);
+}
+
+function currentModelDescriptor(agent: AgentLike | undefined): ModelLike | undefined {
+  const current = agent?.model?.current?.() as
+    | { provider?: string; model?: string; id?: string; api?: string }
+    | undefined;
+  if (!current) return undefined;
+  const id = current.model ?? current.id;
+  if (!current.provider || !id) return undefined;
+  const p = `${current.provider}/${id}`.toLowerCase();
+  const api = current.api ??
+    (p.includes("anthropic") || p.includes("claude")
+      ? "anthropic-messages"
+      : p.includes("openai") || p.includes("gpt")
+        ? "openai-responses"
+        : current.provider);
+  return { provider: current.provider, id, model: id, api };
 }
 
 function resolveWorkdir(modelWorkdir: string | undefined, sessionCwd: string | undefined): string | undefined {
@@ -337,7 +342,7 @@ function createAgentJobSessionAdapter(
   };
 
   const jobContext = (): JobContext => ({
-    model: agent?.model,
+    model: currentModelDescriptor(agent),
     session: { snapshotEvents: snapshot },
   });
 
@@ -567,62 +572,16 @@ export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {})
           ...(policy !== undefined ? { sandboxPolicy: policy as never } : {}),
         };
         const spec = ctx.shell.resolve(request);
-        const jobRegistry = getService<JobRegistryLike>(scopeCtx, "jobs") ?? getService<JobRegistryLike>(ctx, "jobs");
-
-        if (args.run_in_background === true && jobRegistry) {
-          let proc: ShellExecution | undefined;
-          const jobAbort = new AbortController();
-          const dshJobId = jobRegistry.start({
-            kind: "bash",
-            label: args.description,
-            ...(exec.agent ? { owner: exec.agent.id } : {}),
-            toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
-            run: () => ({
-              done: (async () => {
-                proc = await ctx.shell.execute({ ...spec, signal: jobAbort.signal });
-                return proc.result();
-              })(),
-              cancel: () => {
-                jobAbort.abort();
-                proc?.kill?.();
-              },
-            }),
-          });
-          return { kind: "background" as const, jobId: dshJobId, cwd: spec.workdir };
-        }
-
         const effectiveWait =
           args.run_in_background === true
             ? 0
             : args.timeoutMs !== undefined
               ? args.timeoutMs
-              : yieldMs() ?? yieldMsFor(exec.agent?.model as ModelLike | undefined, gpu());
+              : yieldMs() ?? yieldMsFor(getJobContext().model, gpu());
 
         let proc: ShellExecution | undefined;
         const jobAbort = new AbortController();
-        let dshJobId: string | undefined;
-        let settledBeforeYield = false;
         let yielded = false;
-
-        if (jobRegistry) {
-          try {
-            dshJobId = jobRegistry.start({
-              kind: "bash",
-              label: args.description,
-              ...(exec.agent ? { owner: exec.agent.id } : {}),
-              toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
-              run: () => ({
-                done: Promise.resolve(),
-                cancel: () => {
-                  jobAbort.abort();
-                  proc?.kill?.();
-                },
-              }),
-            });
-          } catch {
-            dshJobId = undefined;
-          }
-        }
 
         const innerDef: BashDefinitionLike = {
           async execute() {
@@ -655,22 +614,12 @@ export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {})
           exec.signal,
           jobCtx,
           {
-            ...(dshJobId ? { dshJobId } : {}),
             onAbort: () => {
               jobAbort.abort();
               proc?.kill?.();
-              if (dshJobId && jobRegistry?.remove) {
-                jobRegistry.kill?.(dshJobId, exec.agent?.id, "tool call aborted");
-                jobRegistry.remove(dshJobId, exec.agent?.id);
-              }
             },
             onYield: () => {
               yielded = true;
-            },
-            onComplete: () => {
-              if (dshJobId && jobRegistry?.remove) {
-                jobRegistry.remove(dshJobId, exec.agent?.id);
-              }
             },
           },
         );
@@ -694,10 +643,6 @@ export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {})
           };
         }
 
-        settledBeforeYield = true;
-        if (settledBeforeYield && dshJobId && jobRegistry?.remove) {
-          jobRegistry.remove(dshJobId, exec.agent?.id);
-        }
         const shellResult = details?.shellResult;
         if (!shellResult) {
           throw new Error("bash-yield: missing shell result");
@@ -712,6 +657,7 @@ export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {})
 
   const fibers = new Map<object, { dispose(): Promise<void> }>();
   const controllers = new Map<object, BackgroundJobsController>();
+  const batchListeners = new Map<object, () => void>();
   const rootKey = {};
 
   const registerNoticeHook = (
@@ -754,6 +700,12 @@ export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {})
     if (fibers.has(agent) || !agent.ctx) return;
     const { controller, jobContext } = createAgentJobSessionAdapter(ctx, agent, settings);
     controllers.set(agent, controller);
+    batchListeners.set(
+      agent,
+      ctx.on("session/event", (session, event) => {
+        if (event.type === "step/end" && session === agent.session) controller.endBatch();
+      }),
+    );
 
     const fiber = agent.ctx.inject(["tools"], (scope) => {
       scope.tools.register(createBashTool(scope, controller, jobContext));
@@ -769,6 +721,8 @@ export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {})
       controllers.delete(agent);
       controller.dispose();
     }
+    batchListeners.get(agent)?.();
+    batchListeners.delete(agent);
     const fiber = fibers.get(agent);
     if (fiber === undefined) return;
     fibers.delete(agent);
@@ -803,6 +757,8 @@ export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {})
   }
 
   ctx.effect(() => async () => {
+    for (const dispose of batchListeners.values()) dispose();
+    batchListeners.clear();
     for (const controller of controllers.values()) {
       controller.dispose();
     }

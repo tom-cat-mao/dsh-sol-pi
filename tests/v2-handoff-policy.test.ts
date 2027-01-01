@@ -29,6 +29,7 @@ import {
 } from "../src/v2-handoff/instructions.js";
 import { parseReply, resolveCheapModel, resolveHandoffModel, resolveJudgeModel, callCheap } from "../src/v2-handoff/summarizer.js";
 import { handoffsOf, modelRef } from "../src/v2-handoff/session.js";
+import { piEntriesFromSession, piSurfaceView } from "../src/v2-handoff/dsh-adapter.js";
 import { savingsOf } from "../src/v2-handoff/savings.js";
 
 const SOL = { provider: "openai", id: "gpt-6.1-sol", api: "openai-responses", cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 }, contextWindow: 272000 };
@@ -80,6 +81,16 @@ describe("SoL-Pi v2 policy parity", () => {
     expect(ev("mkdir tests", "").kind).toBe(null);
     expect(ev("grep -rn submit src/", "").kind).toBe(null);
     expect(ev("timeout 600 pytest -x 2>&1 | tail -30", "1 passed").kind).toBe("check");
+    expect(ev("bash -c 'exit 3'", "boom\n[exit code: 3]").failed).toBe(true);
+    expect(ev("pytest -q", "FAILED test_a\n[exit code: 1]").failed).toBe(true);
+    expect(ev("pytest -q", "1 passed\n[exit code: 0]").failed).toBe(false);
+    expect(ev("pytest -q", "Error\nError handling covered; 2 passed\n[exit code: 0]").failed).toBe(false);
+    expect(ev("cat err.log", "Error").failed).toBe(false);
+    const stderrWordCalls = [
+      { role: "assistant", content: [{ type: "toolCall", id: "w1", name: "bash", arguments: { command: "pytest -q" } }] },
+      { role: "toolResult", toolCallId: "w1", content: [{ type: "text", text: "Error\n1 passed\n[exit code: 0]" }] },
+    ];
+    expect(failureLedger(scanEvents(stderrWordCalls)).size).toBe(0);
     const call = (id: string, out: string) => [
       { role: "assistant", content: [{ type: "toolCall", id, name: "bash", arguments: { command: "pytest -x 2>&1 | tail -30" } }] },
       { role: "toolResult", toolCallId: id, content: [{ type: "text", text: out }] },
@@ -226,6 +237,98 @@ describe("SoL-Pi v2 policy parity", () => {
     const refused: any = { modelRegistry: { complete: async () => { n++; return { stopReason: "error", errorMessage: "400 content_filter", content: [] }; } } };
     expect((await callCheap(refused, HAIKU, { system: "s", user: "u" }, async () => {})).ok).toBe(false);
     expect(n).toBe(1);
+  });
+
+  it("derives tool result isError from event data exitCode, timedOut and aborted", () => {
+    const makeSession = (data: any) => ({
+      id: "s",
+      snapshotEvents: () => [{ type: "tool/result", seq: 1, time: 1, data }],
+      surface: { nodes: [1] },
+    });
+    const baseMsg = { id: "t1", role: "tool", toolCallId: "c1", content: [{ type: "text", text: "out" }], isError: false };
+    const nonZero = { turn: 1, step: 1, message: baseMsg, value: { exitCode: 4, timedOut: false, aborted: false } };
+    const zero = { turn: 1, step: 1, message: baseMsg, value: { exitCode: 0, timedOut: false, aborted: false } };
+    const timedOut = { turn: 1, step: 1, message: baseMsg, value: { exitCode: null, timedOut: true, aborted: false } };
+    const aborted = { turn: 1, step: 1, message: baseMsg, value: { exitCode: null, timedOut: false, aborted: true } };
+    expect(piEntriesFromSession(makeSession(nonZero) as any)[0].message.isError).toBe(true);
+    expect(piSurfaceView(makeSession(nonZero) as any).messages[0].isError).toBe(true);
+    expect(piEntriesFromSession(makeSession(zero) as any)[0].message.isError).toBe(false);
+    expect(piEntriesFromSession(makeSession(timedOut) as any)[0].message.isError).toBe(true);
+    expect(piEntriesFromSession(makeSession(aborted) as any)[0].message.isError).toBe(true);
+    expect(piEntriesFromSession(makeSession({ turn: 1, step: 1, exitCode: 2, message: baseMsg }) as any)[0].message.isError).toBe(true);
+  });
+
+  it("merges block-end full text over deltas by index so judge decisions parse", async () => {
+    const json = '{"handoff": true, "phase": "routine", "reason": "ok"}';
+    const ctx: any = {
+      llm: {
+        async *stream(options: any) {
+          ctx.seenOptions = options;
+          yield { type: "block-start", index: 0, block: { type: "reasoning" } };
+          yield { type: "block-end", index: 0, block: { type: "reasoning", text: "thinking" } };
+          yield { type: "text-delta", index: 1, text: '{"handoff": ' };
+          yield { type: "text-delta", index: 1, text: '"true"' };
+          yield { type: "block-end", index: 1, block: { type: "text", text: json } };
+          yield { type: "text-delta", index: 2, text: "tail-delta-only" };
+          yield { type: "usage", usage: { inputTokens: 20, outputTokens: 8 } };
+          yield { type: "finish", reason: { kind: "stop" } };
+        },
+      },
+    };
+    const r = await callCheap(ctx, HAIKU, { system: JUDGE_INSTRUCTIONS, user: "u", purpose: "sol-pi-judge" });
+    expect(r.ok).toBe(true);
+    expect(ctx.seenOptions.purpose).toBe("sol-pi-judge");
+    const parsed = parseDecision(r.text!);
+    expect(parsed).toEqual({ handoff: true, phase: "routine", reason: "ok" });
+
+    const summaryText = "DECISION: CUT\nKEEP: none\n<summary>Condensed work log.</summary>";
+    const summaryCtx: any = {
+      llm: {
+        async *stream(options: any) {
+          summaryCtx.purpose = options.purpose;
+          yield { type: "text-delta", index: 0, text: summaryText.slice(0, 12) };
+          yield { type: "block-end", index: 0, block: { type: "text", text: summaryText } };
+          yield { type: "finish", reason: { kind: "stop" } };
+        },
+      },
+    };
+    const summaryReply = await callCheap(summaryCtx, HAIKU, { system: SUMMARY_SYSTEM, user: "u", purpose: "sol-pi-summary" });
+    expect(parseReply(summaryReply.text!).summary).toBe("Condensed work log.");
+    expect(summaryCtx.purpose).toBe("sol-pi-summary");
+
+    const multi: any = {
+      llm: {
+        async *stream() {
+          yield { type: "text-delta", index: 2, text: "C" };
+          yield { type: "text-delta", index: 0, text: "A" };
+          yield { type: "text-delta", index: 1, text: "wrong" };
+          yield { type: "block-end", index: 1, block: { type: "text", text: "B" } };
+          yield { type: "block-end", index: 3, block: { type: "tool-call", id: "t", name: "bash", arguments: "{}" } };
+          yield { type: "finish", reason: { kind: "stop" } };
+        },
+      },
+    };
+    expect((await callCheap(multi, HAIKU, { system: "s", user: "u" })).text).toBe("ABC");
+
+    const failed: any = {
+      llm: {
+        async *stream() {
+          yield { type: "text-delta", index: 0, text: json };
+          yield { type: "block-end", index: 0, block: { type: "text", text: json } };
+          yield { type: "finish", reason: { kind: "error", failure: { message: "provider boom" } } };
+        },
+      },
+    };
+    expect(await callCheap(failed, HAIKU, { system: "s", user: "u" })).toMatchObject({ ok: false, error: "error", detail: "provider boom" });
+    const throwing: any = {
+      llm: {
+        async *stream() {
+          yield { type: "text-delta", index: 0, text: json };
+          throw new Error("network down");
+        },
+      },
+    };
+    expect(await callCheap(throwing, HAIKU, { system: "s", user: "u" })).toMatchObject({ ok: false, error: "exception", detail: "network down" });
   });
 
   it("uses dsh llm.stream for cheap calls and normalizes usage", async () => {

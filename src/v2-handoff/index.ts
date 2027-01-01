@@ -54,12 +54,14 @@ export interface Config {
   handoffModel: string;
   judgeModel: string;
   summaryModel: string;
+  pricedCompaction: boolean;
 }
 
 export interface PluginConfig {
   handoffModel: Volatile<Config["handoffModel"]>;
   judgeModel: Volatile<Config["judgeModel"]>;
   summaryModel: Volatile<Config["summaryModel"]>;
+  pricedCompaction: Volatile<Config["pricedCompaction"]>;
 }
 
 export const Config: z<Partial<Config>, PluginConfig> = z.object({
@@ -70,7 +72,10 @@ export const Config: z<Partial<Config>, PluginConfig> = z.object({
     .description("Optional provider/model-id override for the judge model; empty uses SOLPI_JUDGE_MODEL or the cheapest available model.")
     .volatile(),
   summaryModel: z.string().max(256).default("")
-    .description("Optional provider/model-id override for the summary/note model; empty uses SOLPI_SUMMARY_MODEL or the cheapest available model.")
+    .description("Optional provider/model-id override for the compaction summary model; empty uses SOLPI_SUMMARY_MODEL or the cheapest available model. Hand-back notes use the recorded cheap model.")
+    .volatile(),
+  pricedCompaction: z.boolean().default(false)
+    .description("Enable experimental plugin-owned priced cuts on non-OpenAI APIs (off by default; commits non-atomic compaction events).")
     .volatile(),
 });
 
@@ -242,6 +247,8 @@ export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {})
     get judge() { return override(config.judgeModel as ConfigSlot<string>); },
     get summary() { return override(config.summaryModel as ConfigSlot<string>); },
   };
+  const pricedCompaction = (): boolean =>
+    configValue(config.pricedCompaction as ConfigSlot<boolean>, false) === true;
 
   for (const eventType of [V2_EVENT, V2_RETRY_EVENT]) {
     if (!KNOWN_SESSION_EVENT_TYPES.has(eventType)) {
@@ -688,7 +695,7 @@ export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {})
 
   const maybeGenerateNotes = async (state: SessionState): Promise<void> => {
     const surface = piSurfaceView(state.session);
-    await state.controller.handBackView({ messages: surface.messages }, state.ctx);
+    await state.controller.handBackView({ messages: surface.messages }, state.ctx, false);
     await applyHandbackNotes(state);
   };
 
@@ -797,7 +804,7 @@ export function apply(ctx: Context, config: Partial<Config> | PluginConfig = {})
       resolveSelection(state);
     }
     await maybeGenerateNotes(state);
-    if (String(state.ctx.model?.api) !== "openai-responses") {
+    if (pricedCompaction() && String(state.ctx.model?.api) !== "openai-responses") {
       try {
         await applyPricedCompaction(state, agent, payload);
       } catch (error) {

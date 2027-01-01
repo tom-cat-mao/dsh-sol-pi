@@ -1,7 +1,7 @@
 {
   "name": "dsh-sol-pi",
   "version": "0.1.0",
-  "description": "SoL-Pi efficiency mechanisms for DeepSeek Harness: Action Fusion, Observation Pack, Evidence-Preserving Reducer, Online Context Compact",
+  "description": "SoL-Pi efficiency mechanisms for DeepSeek Harness: Action Fusion, Observation Pack, Evidence-Preserving Reducer, Online Context Compact, v2 Hand-off, and v2 Bash Yield",
   "icon": "./assets/icon.svg",
   "type": "module",
   "license": "MIT",
@@ -33,7 +33,7 @@
     "./v2-bash-yield/icon": "./assets/icons/v2-bash-yield.svg",
     "./package.json": "./package.json"
   },
-  "files": ["lib", "src", "cordis.patch.yml", "locale", "assets", "README.md", "README.zh.md", "LICENSE"],
+  "files": ["lib", "src", "docs", "cordis.patch.yml", "locale", "assets", "README.md", "README.zh.md", "LICENSE"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
