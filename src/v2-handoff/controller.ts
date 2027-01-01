@@ -566,7 +566,7 @@ export function createController(pi: PiHost, opts: ControllerOptions = {}) {
       result: null,
     };
     p.promise = Promise.resolve()
-      .then(() => call(ctx, cheap, { system: SUMMARY_SYSTEM, user: sin.text }))
+      .then(() => call(ctx, cheap, { system: SUMMARY_SYSTEM, user: sin.text, purpose: "sol-pi-summary" }))
       .then(
         (r: any) => {
           p.result = r || { ok: false, error: "no_result" };
@@ -779,7 +779,7 @@ export function createController(pi: PiHost, opts: ControllerOptions = {}) {
         (event.customInstructions
           ? `[The user's instructions for this compaction]\n${event.customInstructions}\n\n`
           : "") + sin.text;
-      const r = await call(ctx, cheap, { system: SUMMARY_ONLY_SYSTEM, user, signal: event.signal });
+      const r = await call(ctx, cheap, { system: SUMMARY_ONLY_SYSTEM, user, signal: event.signal, purpose: "sol-pi-summary" });
       if (s.closed) return undefined;
       const parsed = r.ok ? parseReply(r.text ?? "") : null;
       const P = pricesOf(ctx?.model?.cost);
@@ -877,7 +877,7 @@ export function createController(pi: PiHost, opts: ControllerOptions = {}) {
     const system = measured() ? measuredInstructions(base) : base;
     Promise.resolve()
       .then(() =>
-        call(ctx, judge, { system, user, maxTokens: 4000, ...(images.length ? { images } : {}) }),
+        call(ctx, judge, { system, user, maxTokens: 4000, purpose: "sol-pi-judge", ...(images.length ? { images } : {}) }),
       )
       .then(
         (r) => {
@@ -1160,6 +1160,7 @@ export function createController(pi: PiHost, opts: ControllerOptions = {}) {
       try {
         r = await call(ctx, writer, {
           system: HANDBACK_NOTE_SYSTEM,
+          purpose: "sol-pi-note",
           user: labeledTranscript(
             part,
             part.map((_, i) => i),

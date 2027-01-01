@@ -60,7 +60,9 @@ describe("configuration UX contracts", () => {
     expectVolatileFields(ObservationPackConfig, ["thresholdBytes", "fullSends"]);
     expectVolatileFields(ReducerConfig, ["reducerProvider", "reducerModel", "minBytes", "timeoutMs"]);
     expectVolatileFields(OnlineCompactConfig, ["cacheWriteReadRatio", "keepRecentTokens"]);
-    expectVolatileFields(V2HandoffConfig, ["handoffModel", "judgeModel", "summaryModel"]);
+    expectVolatileFields(V2HandoffConfig, ["handoffModel", "judgeModel", "summaryModel", "pricedCompaction"]);
+    expect(fieldSchema(V2HandoffConfig, "pricedCompaction").meta.default).toBe(false);
+    expect(fieldSchema(V2HandoffConfig, "summaryModel").meta.description).not.toContain("/note");
     expectVolatileFields(BashYieldConfig, ["yieldMs", "gpu", "maxJobs"]);
     expect(fieldSchema(ObservationPackConfig, "thresholdBytes").meta.default).toBe(THRESHOLD_BYTES);
     expect(fieldSchema(ObservationPackConfig, "fullSends").meta.default).toBe(FULL_SENDS);

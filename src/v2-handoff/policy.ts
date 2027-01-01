@@ -331,7 +331,7 @@ export function classifyCall(call: any, result: any): AnyRecord {
   const isCheck = name === "bash" && segments(text).some(isCheckSeg);
   const failed =
     !!(result && result.isError) ||
-    /(Command )?exited with code [1-9]/.test(rt) ||
+    /(Command )?exited with code [1-9]\d*|\[exit code:\s*[1-9]\d*\]/.test(rt) ||
     (isCheck && FAIL_TEXT_RE.test(rt));
   const kind = name === "bash" && CHECKPOINT_RE.test(text) ? "checkpoint" : isCheck ? "check" : null;
   return { kind, failed, name, text };
